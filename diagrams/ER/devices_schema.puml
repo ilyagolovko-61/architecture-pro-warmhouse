@@ -1,0 +1,157 @@
+@startuml
+title ER Diagram — devices schema
+
+hide circle
+skinparam linetype ortho
+
+entity "vendors" as vendors {
+    * id : uuid <<PK>>
+    --
+    * name : varchar
+    support_url : varchar
+    integration_type : varchar
+    * is_active : boolean
+    * created_at : timestamp
+    * updated_at : timestamp
+}
+
+entity "device_types" as device_types {
+    * id : uuid <<PK>>
+    --
+    * code : varchar
+    * name : varchar
+    description : text
+    * target_service : varchar
+    * is_active : boolean
+}
+
+entity "device_capabilities" as device_capabilities {
+    * id : uuid <<PK>>
+    --
+    * code : varchar
+    * name : varchar
+    description : text
+    value_schema : jsonb
+    * is_active : boolean
+}
+
+entity "device_catalog" as device_catalog {
+    * id : uuid <<PK>>
+    --
+    * vendor_id : uuid <<FK>>
+    * device_type_id : uuid <<FK>>
+    * model : varchar
+    * display_name : varchar
+    description : text
+    * protocol : varchar
+    firmware_min_version : varchar
+    installation_requirements : text
+    * is_active : boolean
+    * created_at : timestamp
+    * updated_at : timestamp
+}
+
+entity "device_catalog_capabilities" as device_catalog_capabilities {
+    * catalog_device_id : uuid <<PK, FK>>
+    * capability_id : uuid <<PK, FK>>
+    --
+    config : jsonb
+}
+
+entity "device_kits" as device_kits {
+    * id : uuid <<PK>>
+    --
+    * code : varchar
+    * name : varchar
+    description : text
+    * is_active : boolean
+    * created_at : timestamp
+    * updated_at : timestamp
+}
+
+entity "device_kit_items" as device_kit_items {
+    * kit_id : uuid <<PK, FK>>
+    * catalog_device_id : uuid <<PK, FK>>
+    --
+    * quantity : integer
+    is_required : boolean
+}
+
+entity "installed_devices" as installed_devices {
+    * id : uuid <<PK>>
+    --
+    * catalog_device_id : uuid <<FK>>
+    * house_id : uuid
+    * serial_number : varchar
+    external_device_id : varchar
+    display_name : varchar
+    * status : varchar
+    installed_at : timestamp
+    last_seen_at : timestamp
+    * created_at : timestamp
+    * updated_at : timestamp
+}
+
+vendors ||--o{ device_catalog : "produces"
+device_types ||--o{ device_catalog : "classifies"
+device_catalog ||--o{ device_catalog_capabilities : "has"
+device_capabilities ||--o{ device_catalog_capabilities : "describes"
+device_kits ||--o{ device_kit_items : "contains"
+device_catalog ||--o{ device_kit_items : "included in"
+device_catalog ||--o{ installed_devices : "installed as"
+
+note right of vendors
+  Производители и партнёры, чьи устройства
+  поддерживает экосистема умного дома.
+  Нужны для управления совместимостью,
+  интеграциями и поддержкой устройств.
+end note
+
+note right of device_types
+  Типы устройств: отопление, свет, ворота,
+  камеры и другие категории. Помогают определить,
+  какой доменный сервис обслуживает устройство.
+end note
+
+note right of device_capabilities
+  Возможности устройств: включение/выключение,
+  целевая температура, яркость, видеопоток
+  и другие функции. Нужны, чтобы не считать,
+  что все устройства одного типа умеют одно и то же.
+end note
+
+note bottom of device_catalog
+  Каталог моделей устройств, доступных
+  для покупки и подключения. Здесь хранится
+  общая информация о модели, производителе,
+  типе, протоколе и требованиях к установке.
+end note
+
+note bottom of device_catalog_capabilities
+  Связь модели устройства с поддерживаемыми
+  возможностями. Позволяет одной модели иметь
+  несколько функций, а одну функцию использовать
+  в разных моделях устройств.
+end note
+
+note right of device_kits
+  Комплекты устройств, которые компания продаёт
+  или предлагает пользователю для подключения:
+  например базовый комплект отопления или света.
+end note
+
+note bottom of device_kit_items
+  Состав комплекта: какие модели устройств
+  входят в комплект и в каком количестве.
+  Нужен, чтобы не дублировать описание комплекта
+  в каждой модели устройства.
+end note
+
+note bottom of installed_devices
+  Конкретные экземпляры устройств, установленные
+  в домах пользователей. Эта сущность связывает
+  каталог моделей с реальным домом, серийным
+  номером и статусом подключения.
+end note
+
+@enduml

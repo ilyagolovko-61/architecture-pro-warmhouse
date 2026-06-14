@@ -1,0 +1,301 @@
+asyncapi: 3.1.0
+info:
+  title: Gate Control Service AsyncAPI
+  version: 1.0.0
+  description: >
+    Асинхронные контракты между Gate Control Service и Partner Device Adapter.
+
+
+    Gate Control Service публикует команды управления автоматическими воротами
+
+    в топик `gate.commands`. Partner Device Adapter читает эти команды,
+
+    преобразует их в протокол конкретного устройства и отправляет устройству.
+
+
+    Partner Device Adapter публикует фактические события автоматических ворот
+
+    в топик `gate.events`. Gate Control Service читает эти события,
+
+    сохраняет их в `gate_events`, обновляет `gate_device_state` и статусы
+
+    команд в `gate_commands`.
+defaultContentType: application/json
+servers:
+  messageBroker:
+    host: 'broker.warmhouse.example.com:9092'
+    protocol: kafka
+    description: Брокер сообщений To-Be экосистемы умного дома.
+  localBroker:
+    host: 'localhost:9092'
+    protocol: kafka
+    description: Локальный брокер для разработки.
+channels:
+  gate.commands:
+    address: gate.commands
+    messages:
+      publishGateCommand.message:
+        $ref: '#/components/messages/GateCommandMessage'
+    description: |
+      Топик команд для автоматических ворот.
+      Producer: Gate Control Service.
+      Consumer: Partner Device Adapter.
+  gate.events:
+    address: gate.events
+    messages:
+      consumeGateEvent.message:
+        $ref: '#/components/messages/GateEventMessage'
+    description: |
+      Топик фактических событий от автоматических ворот.
+      Producer: Partner Device Adapter.
+      Consumer: Gate Control Service.
+operations:
+  publishGateCommand:
+    action: send
+    channel:
+      $ref: '#/channels/gate.commands'
+    summary: Опубликовать команду управления воротами
+    description: |
+      Сообщение публикуется фоновой джобой Gate Command Publisher Job после
+      чтения принятой команды из `gate_commands`.
+    messages:
+      - $ref: '#/channels/gate.commands/messages/publishGateCommand.message'
+  consumeGateEvent:
+    action: receive
+    channel:
+      $ref: '#/channels/gate.events'
+    summary: Получить фактическое событие ворот
+    description: |
+      Сообщение читается Gate Events Queue Adapter. Consumer должен
+      обрабатывать `sourceEventId` идемпотентно.
+    messages:
+      - $ref: '#/channels/gate.events/messages/consumeGateEvent.message'
+components:
+  messages:
+    GateCommandMessage:
+      name: GateCommandMessage
+      title: Команда устройству ворот
+      summary: Команда, которую Gate Control Service отправляет в Partner Device Adapter.
+      contentType: application/json
+      headers:
+        $ref: '#/components/schemas/MessageHeaders'
+      payload:
+        $ref: '#/components/schemas/GateCommandPayload'
+      examples:
+        - name: openGate
+          summary: Открыть ворота
+          headers:
+            messageId: msg-20260612-000021
+            correlationId: 93b19557-3a37-4b95-b661-70fd9d73e6d5
+            producedAt: '2026-06-12T09:31:01Z'
+          payload:
+            commandId: 93b19557-3a37-4b95-b661-70fd9d73e6d5
+            deviceId: 0d5d6f1c-bf2a-47c8-8ac5-50dbab95c1d2
+            externalDeviceId: 5c0b0b3e-ec05-4eb3-9e14-035bb5e01e3f
+            commandType: open
+            targetPositionState: open
+            targetLockState: unlocked
+            targetOpenPercent: null
+            requestedByUserId: ac6f4c5c-9957-44c6-a71a-09ea9eb0673c
+            requestedAt: '2026-06-12T09:31:00Z'
+            publishedAt: '2026-06-12T09:31:01Z'
+    GateEventMessage:
+      name: GateEventMessage
+      title: Фактическое событие устройства ворот
+      summary: Событие, которое Partner Device Adapter отправляет в Gate Control Service.
+      contentType: application/json
+      headers:
+        $ref: '#/components/schemas/MessageHeaders'
+      payload:
+        $ref: '#/components/schemas/GateEventPayload'
+      examples:
+        - name: gateOpened
+          summary: Устройство сообщило новое фактическое состояние
+          headers:
+            messageId: msg-20260612-000022
+            correlationId: 93b19557-3a37-4b95-b661-70fd9d73e6d5
+            producedAt: '2026-06-12T09:31:05Z'
+          payload:
+            sourceEventId: evt-20260612-000011
+            commandId: 93b19557-3a37-4b95-b661-70fd9d73e6d5
+            deviceId: 0d5d6f1c-bf2a-47c8-8ac5-50dbab95c1d2
+            externalDeviceId: 5c0b0b3e-ec05-4eb3-9e14-035bb5e01e3f
+            eventType: gate_opened
+            positionState: open
+            lockState: unlocked
+            openPercent: 100
+            obstacleDetected: false
+            errorCode: null
+            occurredAt: '2026-06-12T09:31:04Z'
+            receivedAt: '2026-06-12T09:31:05Z'
+  schemas:
+    MessageHeaders:
+      type: object
+      required:
+        - messageId
+        - producedAt
+      properties:
+        messageId:
+          type: string
+          description: Уникальный идентификатор сообщения в брокере.
+          example: msg-20260612-000021
+        correlationId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Идентификатор команды для связи команды и последующего события.
+        producedAt:
+          type: string
+          format: date-time
+          description: Время публикации сообщения producer-компонентом.
+    GateCommandPayload:
+      type: object
+      required:
+        - commandId
+        - deviceId
+        - externalDeviceId
+        - commandType
+        - requestedByUserId
+        - requestedAt
+        - publishedAt
+      properties:
+        commandId:
+          type: string
+          format: uuid
+          description: Идентификатор записи в `gate_commands`.
+        deviceId:
+          type: string
+          format: uuid
+          description: Идентификатор устройства ворот в Gate Control Service.
+        externalDeviceId:
+          type: string
+          description: Идентификатор устройства для Partner Device Adapter.
+        commandType:
+          $ref: '#/components/schemas/GateCommandType'
+        targetPositionState:
+          $ref: '#/components/schemas/NullableGatePositionState'
+        targetLockState:
+          $ref: '#/components/schemas/NullableGateLockState'
+        targetOpenPercent:
+          type: integer
+          nullable: true
+          minimum: 0
+          maximum: 100
+        requestedByUserId:
+          type: string
+          format: uuid
+          description: 'Пользователь, который создал команду.'
+        requestedAt:
+          type: string
+          format: date-time
+          description: Время создания команды в Gate Control Service.
+        publishedAt:
+          type: string
+          format: date-time
+          description: Время публикации команды в `gate.commands`.
+    GateEventPayload:
+      type: object
+      required:
+        - sourceEventId
+        - deviceId
+        - externalDeviceId
+        - eventType
+        - positionState
+        - lockState
+        - obstacleDetected
+        - occurredAt
+        - receivedAt
+      properties:
+        sourceEventId:
+          type: string
+          description: Уникальный идентификатор события от Partner Device Adapter или устройства.
+        commandId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Идентификатор команды, если событие является результатом команды.
+        deviceId:
+          type: string
+          format: uuid
+          description: Идентификатор устройства ворот в Gate Control Service.
+        externalDeviceId:
+          type: string
+          description: Идентификатор устройства в Partner Device Adapter.
+        eventType:
+          $ref: '#/components/schemas/GateEventType'
+        positionState:
+          $ref: '#/components/schemas/GatePositionState'
+        lockState:
+          $ref: '#/components/schemas/GateLockState'
+        openPercent:
+          type: integer
+          nullable: true
+          minimum: 0
+          maximum: 100
+        obstacleDetected:
+          type: boolean
+        errorCode:
+          type: string
+          nullable: true
+          description: Код ошибки устройства или адаптера.
+        occurredAt:
+          type: string
+          format: date-time
+          description: 'Время, когда событие фактически произошло на устройстве.'
+        receivedAt:
+          type: string
+          format: date-time
+          description: 'Время, когда Partner Device Adapter получил событие от устройства.'
+    GateCommandType:
+      type: string
+      enum:
+        - open
+        - close
+        - stop
+        - lock
+        - unlock
+        - partial_open
+    GateEventType:
+      type: string
+      enum:
+        - gate_opened
+        - gate_closed
+        - gate_opening
+        - gate_closing
+        - gate_stopped
+        - gate_locked
+        - gate_unlocked
+        - obstacle_detected
+        - error_detected
+    GatePositionState:
+      type: string
+      enum:
+        - open
+        - closed
+        - opening
+        - closing
+        - stopped
+        - unknown
+    NullableGatePositionState:
+      type: string
+      nullable: true
+      enum:
+        - open
+        - closed
+        - opening
+        - closing
+        - stopped
+        - unknown
+    GateLockState:
+      type: string
+      enum:
+        - locked
+        - unlocked
+        - unknown
+    NullableGateLockState:
+      type: string
+      nullable: true
+      enum:
+        - locked
+        - unlocked
+        - unknown

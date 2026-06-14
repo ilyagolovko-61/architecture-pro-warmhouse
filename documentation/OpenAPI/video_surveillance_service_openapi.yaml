@@ -1,0 +1,848 @@
+openapi: 3.0.3
+info:
+  title: Video Surveillance Service API
+  version: 1.0.0
+  description: |
+    REST API сервиса управления видеонаблюдением.
+
+    Сервис хранит камеры, их текущее состояние, историю фактических событий,
+    команды пользователя и метаданные видеозаписей/снимков. Команды принимаются
+    синхронно через REST API, сохраняются в video schema и далее асинхронно
+    публикуются в топик `video.commands`. Фактическое выполнение подтверждается
+    событиями устройств из `video.events`, после чего сервис обновляет статус
+    команды, текущее состояние, историю событий и метаданные медиа.
+servers:
+  - url: https://api.warmhouse.example.com
+    description: API Gateway
+  - url: http://localhost:8080
+    description: Local development
+
+tags:
+  - name: Video devices
+    description: Камеры видеонаблюдения, доступные пользователю в доме.
+  - name: Video state
+    description: Текущее состояние камер.
+  - name: Video commands
+    description: Команды управления камерами и статусы их выполнения.
+  - name: Video events
+    description: История фактических событий от камер.
+  - name: Video media
+    description: Метаданные видеозаписей и снимков.
+
+security:
+  - bearerAuth: []
+
+paths:
+  /video/devices:
+    get:
+      tags:
+        - Video devices
+      summary: Получить камеры дома
+      description: Возвращает список камер, привязанных к дому.
+      operationId: listVideoDevices
+      parameters:
+        - $ref: '#/components/parameters/HouseId'
+        - name: status
+          in: query
+          required: false
+          description: Фильтр по статусу устройства.
+          schema:
+            $ref: '#/components/schemas/VideoDeviceStatus'
+      responses:
+        '200':
+          description: Список камер.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/VideoDevice'
+              examples:
+                success:
+                  value:
+                    items:
+                      - id: c78a8d5b-4ef3-4357-a6ad-90cf1856e0c1
+                        houseId: 2d219f2a-559d-42ee-a7c0-7eb85d43be21
+                        installedDeviceId: c0b683b3-4489-4a37-83b8-7dcaf781313c
+                        name: Камера у входа
+                        deviceKind: outdoor_camera
+                        status: active
+                        supportsRecording: true
+                        supportsSnapshot: true
+                        supportsPrivacyMode: true
+                        createdAt: '2026-06-12T09:00:00Z'
+                        updatedAt: '2026-06-12T09:00:00Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /video/devices/{deviceId}:
+    get:
+      tags:
+        - Video devices
+      summary: Получить камеру
+      description: Возвращает карточку камеры без истории событий и медиа.
+      operationId: getVideoDevice
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+      responses:
+        '200':
+          description: Камера найдена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoDevice'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /video/devices/{deviceId}/state:
+    get:
+      tags:
+        - Video state
+      summary: Получить текущее состояние камеры
+      description: Возвращает актуальный snapshot состояния камеры из video_device_state.
+      operationId: getVideoDeviceState
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+      responses:
+        '200':
+          description: Текущее состояние камеры.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoDeviceState'
+              examples:
+                success:
+                  value:
+                    deviceId: c78a8d5b-4ef3-4357-a6ad-90cf1856e0c1
+                    streamState: streaming
+                    recordingState: recording
+                    privacyModeEnabled: false
+                    streamUrl: https://video.warmhouse.example.com/live/c78a8d5b/index.m3u8
+                    lastErrorCode: null
+                    lastEventAt: '2026-06-12T09:30:10Z'
+                    updatedAt: '2026-06-12T09:30:11Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /video/devices/{deviceId}/commands:
+    post:
+      tags:
+        - Video commands
+      summary: Создать команду управления камерой
+      description: |
+        Создаёт команду для камеры и возвращает её идентификатор.
+        Метод не ждёт фактического выполнения команды устройством. После сохранения
+        команда публикуется в `video.commands`, а результат выполнения позже
+        отражается в статусе команды и текущем состоянии устройства.
+      operationId: createVideoCommand
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateVideoCommandRequest'
+            examples:
+              startStream:
+                summary: Начать трансляцию
+                value:
+                  commandType: start_stream
+              startRecording:
+                summary: Начать запись
+                value:
+                  commandType: start_recording
+              takeSnapshot:
+                summary: Сделать снимок
+                value:
+                  commandType: take_snapshot
+              enablePrivacy:
+                summary: Включить режим приватности
+                value:
+                  commandType: enable_privacy_mode
+      responses:
+        '202':
+          description: Команда принята и будет выполнена асинхронно.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoCommand'
+              examples:
+                accepted:
+                  value:
+                    id: d5a228c8-2cf2-4c1d-8972-2b16c5fcf78d
+                    deviceId: c78a8d5b-4ef3-4357-a6ad-90cf1856e0c1
+                    commandType: start_recording
+                    targetStreamState: null
+                    targetRecordingState: recording
+                    targetPrivacyModeEnabled: null
+                    status: accepted
+                    failureReason: null
+                    requestedByUserId: ac6f4c5c-9957-44c6-a71a-09ea9eb0673c
+                    requestedAt: '2026-06-12T09:31:00Z'
+                    publishedAt: null
+                    completedAt: null
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+    get:
+      tags:
+        - Video commands
+      summary: Получить историю команд камеры
+      description: Возвращает команды управления камерой для выбранного устройства.
+      operationId: listVideoCommands
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+        - name: status
+          in: query
+          required: false
+          description: Фильтр по статусу команды.
+          schema:
+            $ref: '#/components/schemas/VideoCommandStatus'
+        - $ref: '#/components/parameters/FromDateTime'
+        - $ref: '#/components/parameters/ToDateTime'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: История команд камеры.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/VideoCommand'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /video/commands/{commandId}:
+    get:
+      tags:
+        - Video commands
+      summary: Получить команду управления камерой
+      description: Возвращает команду и её текущий статус.
+      operationId: getVideoCommand
+      parameters:
+        - $ref: '#/components/parameters/CommandId'
+      responses:
+        '200':
+          description: Команда найдена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoCommand'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /video/devices/{deviceId}/events:
+    get:
+      tags:
+        - Video events
+      summary: Получить историю событий камеры
+      description: Возвращает историю фактических событий камеры за период.
+      operationId: listVideoEvents
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+        - $ref: '#/components/parameters/FromDateTime'
+        - $ref: '#/components/parameters/ToDateTime'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: История событий камеры.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/VideoEvent'
+              examples:
+                success:
+                  value:
+                    items:
+                      - id: 9a171ff2-6469-4cfd-bb8f-a89180f58c62
+                        deviceId: c78a8d5b-4ef3-4357-a6ad-90cf1856e0c1
+                        eventType: recording_started
+                        streamState: streaming
+                        recordingState: recording
+                        privacyModeEnabled: false
+                        streamUrl: https://video.warmhouse.example.com/live/c78a8d5b/index.m3u8
+                        videoMetadataId: 86f02a48-3fe5-442f-a5f6-5b2a6a78b2c6
+                        snapshotId: null
+                        errorCode: null
+                        sourceEventId: evt-20260612-000031
+                        occurredAt: '2026-06-12T09:30:10Z'
+                        receivedAt: '2026-06-12T09:30:11Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /video/devices/{deviceId}/recordings:
+    get:
+      tags:
+        - Video media
+      summary: Получить видеозаписи камеры
+      description: Возвращает метаданные видеозаписей, сохранённых в Video Storage.
+      operationId: listVideoRecordings
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+        - $ref: '#/components/parameters/FromDateTime'
+        - $ref: '#/components/parameters/ToDateTime'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Список видеозаписей.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/VideoMetadata'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /video/devices/{deviceId}/snapshots:
+    get:
+      tags:
+        - Video media
+      summary: Получить снимки камеры
+      description: Возвращает метаданные снимков, сохранённых в Video Storage.
+      operationId: listVideoSnapshots
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+        - $ref: '#/components/parameters/FromDateTime'
+        - $ref: '#/components/parameters/ToDateTime'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Список снимков.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/VideoSnapshot'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    HouseId:
+      name: houseId
+      in: query
+      required: true
+      description: Идентификатор дома из User & Access Service.
+      schema:
+        type: string
+        format: uuid
+      example: 2d219f2a-559d-42ee-a7c0-7eb85d43be21
+    DeviceId:
+      name: deviceId
+      in: path
+      required: true
+      description: Идентификатор камеры в Video Surveillance Service.
+      schema:
+        type: string
+        format: uuid
+      example: c78a8d5b-4ef3-4357-a6ad-90cf1856e0c1
+    CommandId:
+      name: commandId
+      in: path
+      required: true
+      description: Идентификатор команды управления камерой.
+      schema:
+        type: string
+        format: uuid
+      example: d5a228c8-2cf2-4c1d-8972-2b16c5fcf78d
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: |
+        Ключ идемпотентности для повторной отправки команды без создания дубля.
+        Рекомендуется для клиентских приложений и сценариев автоматизации.
+      schema:
+        type: string
+        maxLength: 128
+      example: start-recording-c78a8d5b-20260612-093100
+    FromDateTime:
+      name: from
+      in: query
+      required: false
+      description: Начало периода в формате ISO 8601.
+      schema:
+        type: string
+        format: date-time
+      example: '2026-06-12T00:00:00Z'
+    ToDateTime:
+      name: to
+      in: query
+      required: false
+      description: Конец периода в формате ISO 8601.
+      schema:
+        type: string
+        format: date-time
+      example: '2026-06-12T23:59:59Z'
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Максимальное количество записей в ответе.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 1000
+        default: 100
+
+  schemas:
+    VideoDevice:
+      type: object
+      required:
+        - id
+        - houseId
+        - installedDeviceId
+        - name
+        - deviceKind
+        - status
+        - supportsRecording
+        - supportsSnapshot
+        - supportsPrivacyMode
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        houseId:
+          type: string
+          format: uuid
+          description: Идентификатор дома из User & Access Service.
+        installedDeviceId:
+          type: string
+          format: uuid
+          description: Идентификатор установленного устройства из Device Onboarding Service.
+        name:
+          type: string
+          example: Камера у входа
+        deviceKind:
+          type: string
+          example: outdoor_camera
+        status:
+          $ref: '#/components/schemas/VideoDeviceStatus'
+        supportsRecording:
+          type: boolean
+        supportsSnapshot:
+          type: boolean
+        supportsPrivacyMode:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    VideoDeviceState:
+      type: object
+      required:
+        - deviceId
+        - streamState
+        - recordingState
+        - privacyModeEnabled
+        - lastEventAt
+        - updatedAt
+      properties:
+        deviceId:
+          type: string
+          format: uuid
+        streamState:
+          $ref: '#/components/schemas/VideoStreamState'
+        recordingState:
+          $ref: '#/components/schemas/VideoRecordingState'
+        privacyModeEnabled:
+          type: boolean
+        streamUrl:
+          type: string
+          nullable: true
+          format: uri
+        lastErrorCode:
+          type: string
+          nullable: true
+        lastEventAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    CreateVideoCommandRequest:
+      type: object
+      required:
+        - commandType
+      properties:
+        commandType:
+          $ref: '#/components/schemas/VideoCommandType'
+
+    VideoCommand:
+      type: object
+      required:
+        - id
+        - deviceId
+        - commandType
+        - status
+        - requestedByUserId
+        - requestedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        deviceId:
+          type: string
+          format: uuid
+        commandType:
+          $ref: '#/components/schemas/VideoCommandType'
+        targetStreamState:
+          $ref: '#/components/schemas/NullableVideoStreamState'
+        targetRecordingState:
+          $ref: '#/components/schemas/NullableVideoRecordingState'
+        targetPrivacyModeEnabled:
+          type: boolean
+          nullable: true
+        status:
+          $ref: '#/components/schemas/VideoCommandStatus'
+        failureReason:
+          type: string
+          nullable: true
+        requestedByUserId:
+          type: string
+          format: uuid
+        requestedAt:
+          type: string
+          format: date-time
+        publishedAt:
+          type: string
+          format: date-time
+          nullable: true
+        completedAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    VideoEvent:
+      type: object
+      required:
+        - id
+        - deviceId
+        - eventType
+        - streamState
+        - recordingState
+        - privacyModeEnabled
+        - sourceEventId
+        - occurredAt
+        - receivedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        deviceId:
+          type: string
+          format: uuid
+        eventType:
+          $ref: '#/components/schemas/VideoEventType'
+        streamState:
+          $ref: '#/components/schemas/VideoStreamState'
+        recordingState:
+          $ref: '#/components/schemas/VideoRecordingState'
+        privacyModeEnabled:
+          type: boolean
+        streamUrl:
+          type: string
+          nullable: true
+          format: uri
+        videoMetadataId:
+          type: string
+          format: uuid
+          nullable: true
+        snapshotId:
+          type: string
+          format: uuid
+          nullable: true
+        errorCode:
+          type: string
+          nullable: true
+        sourceEventId:
+          type: string
+          description: Идентификатор события из video.events для идемпотентной обработки.
+        occurredAt:
+          type: string
+          format: date-time
+        receivedAt:
+          type: string
+          format: date-time
+
+    VideoMetadata:
+      type: object
+      required:
+        - id
+        - deviceId
+        - storageObjectKey
+        - status
+        - startedAt
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        deviceId:
+          type: string
+          format: uuid
+        storageObjectKey:
+          type: string
+          example: video/c78a8d5b/2026/06/12/recording-86f02a48.mp4
+        status:
+          $ref: '#/components/schemas/VideoMediaStatus'
+        startedAt:
+          type: string
+          format: date-time
+        endedAt:
+          type: string
+          format: date-time
+          nullable: true
+        durationSeconds:
+          type: integer
+          nullable: true
+          minimum: 0
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    VideoSnapshot:
+      type: object
+      required:
+        - id
+        - deviceId
+        - storageObjectKey
+        - capturedAt
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        deviceId:
+          type: string
+          format: uuid
+        storageObjectKey:
+          type: string
+          example: snapshots/c78a8d5b/2026/06/12/snapshot-973a8a2b.jpg
+        capturedAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+
+    VideoDeviceStatus:
+      type: string
+      enum:
+        - active
+        - inactive
+        - offline
+        - error
+        - removed
+
+    VideoStreamState:
+      type: string
+      enum:
+        - streaming
+        - stopped
+        - unavailable
+
+    NullableVideoStreamState:
+      type: string
+      nullable: true
+      enum:
+        - streaming
+        - stopped
+        - unavailable
+
+    VideoRecordingState:
+      type: string
+      enum:
+        - recording
+        - stopped
+        - unavailable
+
+    NullableVideoRecordingState:
+      type: string
+      nullable: true
+      enum:
+        - recording
+        - stopped
+        - unavailable
+
+    VideoCommandType:
+      type: string
+      enum:
+        - start_stream
+        - stop_stream
+        - start_recording
+        - stop_recording
+        - take_snapshot
+        - enable_privacy_mode
+        - disable_privacy_mode
+
+    VideoCommandStatus:
+      type: string
+      enum:
+        - accepted
+        - published
+        - completed
+        - failed
+        - cancelled
+
+    VideoEventType:
+      type: string
+      enum:
+        - stream_started
+        - stream_stopped
+        - recording_started
+        - recording_stopped
+        - snapshot_created
+        - privacy_mode_enabled
+        - privacy_mode_disabled
+        - error_detected
+
+    VideoMediaStatus:
+      type: string
+      enum:
+        - processing
+        - ready
+        - failed
+        - deleted
+
+    ErrorResponse:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          example: validation_error
+        message:
+          type: string
+          example: Некорректные параметры запроса.
+        details:
+          type: object
+          additionalProperties: true
+          nullable: true
+
+  responses:
+    BadRequest:
+      description: Некорректный запрос.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: Не передан или некорректен JWT.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Forbidden:
+      description: У пользователя нет доступа к дому или устройству.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: Камера, команда или медиа не найдены.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Conflict:
+      description: Конфликт состояния, например уже есть активная команда для устройства.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnprocessableEntity:
+      description: Команда не поддерживается устройством или невозможна в текущем состоянии.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'

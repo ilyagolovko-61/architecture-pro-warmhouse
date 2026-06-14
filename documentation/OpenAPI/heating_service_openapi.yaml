@@ -1,0 +1,784 @@
+openapi: 3.0.3
+info:
+  title: Heating Control Service API
+  version: 1.0.0
+  description: |
+    REST API сервиса управления отоплением.
+
+    Сервис хранит отопительные устройства, их текущее состояние, доступные режимы,
+    историю фактических событий и команды пользователя. Команды принимаются синхронно через
+    REST API, сохраняются в heating schema и далее асинхронно публикуются в топик
+    `heating.commands`. Фактическое выполнение команды подтверждается событиями
+    устройств из `heating.events`, после чего сервис обновляет статус команды,
+    текущее состояние и историю событий.
+servers:
+  - url: https://api.warmhouse.example.com
+    description: API Gateway
+  - url: http://localhost:8080
+    description: Local development
+
+tags:
+  - name: Heating devices
+    description: Отопительные устройства, доступные пользователю в доме.
+  - name: Heating state
+    description: Текущее состояние отопительных устройств.
+  - name: Heating commands
+    description: Команды управления отоплением и статусы их выполнения.
+  - name: Heating events
+    description: История фактических событий от отопительных устройств.
+
+security:
+  - bearerAuth: []
+
+paths:
+  /heating/devices:
+    get:
+      tags:
+        - Heating devices
+      summary: Получить отопительные устройства дома
+      description: |
+        Возвращает список отопительных устройств, привязанных к дому.
+        Используется пользовательским интерфейсом и сценариями автоматизации,
+        когда нужно выбрать устройство для чтения состояния или отправки команды.
+      operationId: listHeatingDevices
+      parameters:
+        - $ref: '#/components/parameters/HouseId'
+        - name: status
+          in: query
+          required: false
+          description: Фильтр по статусу устройства.
+          schema:
+            $ref: '#/components/schemas/HeatingDeviceStatus'
+      responses:
+        '200':
+          description: Список отопительных устройств.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/HeatingDevice'
+              examples:
+                success:
+                  value:
+                    items:
+                      - id: 7a088e38-88f3-42de-9901-55e9ec8b3286
+                        houseId: 2d219f2a-559d-42ee-a7c0-7eb85d43be21
+                        installedDeviceId: 88395e50-3b53-4d2e-9753-b6f43cb1a879
+                        name: Отопление в гостиной
+                        deviceKind: radiator_controller
+                        status: active
+                        supportsTargetTemperature: true
+                        supportsModes: true
+                        createdAt: '2026-06-12T09:00:00Z'
+                        updatedAt: '2026-06-12T09:00:00Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /heating/devices/{deviceId}:
+    get:
+      tags:
+        - Heating devices
+      summary: Получить отопительное устройство
+      description: Возвращает карточку отопительного устройства без истории показаний.
+      operationId: getHeatingDevice
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+      responses:
+        '200':
+          description: Отопительное устройство найдено.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeatingDevice'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /heating/devices/{deviceId}/state:
+    get:
+      tags:
+        - Heating state
+      summary: Получить текущее состояние отопительного устройства
+      description: |
+        Возвращает актуальный snapshot состояния устройства из `heating_device_state`.
+        Это основной метод для пользовательского интерфейса и условий сценариев
+        автоматизации.
+      operationId: getHeatingDeviceState
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+      responses:
+        '200':
+          description: Текущее состояние устройства.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeatingDeviceState'
+              examples:
+                success:
+                  value:
+                    deviceId: 7a088e38-88f3-42de-9901-55e9ec8b3286
+                    powerState: on
+                    targetTemperature: 23
+                    currentTemperature: 21.6
+                    activeModeId: 077489f5-7a6d-41ea-a8c8-3ca87478f851
+                    commandStatus: idle
+                    lastEventAt: '2026-06-12T09:30:10Z'
+                    updatedAt: '2026-06-12T09:30:11Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /heating/devices/{deviceId}/modes:
+    get:
+      tags:
+        - Heating devices
+      summary: Получить режимы отопительного устройства
+      description: |
+        Возвращает режимы, которые поддерживает конкретное отопительное устройство:
+        например comfort, eco или frost_protection.
+      operationId: listHeatingModes
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+        - name: activeOnly
+          in: query
+          required: false
+          description: Вернуть только доступные для выбора режимы.
+          schema:
+            type: boolean
+            default: true
+      responses:
+        '200':
+          description: Список режимов устройства.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/HeatingMode'
+              examples:
+                success:
+                  value:
+                    items:
+                      - id: 077489f5-7a6d-41ea-a8c8-3ca87478f851
+                        deviceId: 7a088e38-88f3-42de-9901-55e9ec8b3286
+                        code: comfort
+                        name: Комфорт
+                        description: Поддерживает заданную пользователем температуру.
+                        isActive: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /heating/devices/{deviceId}/commands:
+    post:
+      tags:
+        - Heating commands
+      summary: Создать команду управления отоплением
+      description: |
+        Создаёт команду для отопительного устройства и возвращает её идентификатор.
+        Метод не ждёт фактического выполнения команды устройством. После сохранения
+        команда публикуется в `heating.commands`, а результат выполнения позже
+        отражается в статусе команды и текущем состоянии устройства.
+      operationId: createHeatingCommand
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateHeatingCommandRequest'
+            examples:
+              turnOn:
+                summary: Включить отопление
+                value:
+                  commandType: turn_on
+              setTargetTemperature:
+                summary: Установить целевую температуру
+                value:
+                  commandType: set_target_temperature
+                  targetTemperature: 23
+              setMode:
+                summary: Переключить режим
+                value:
+                  commandType: set_mode
+                  targetModeId: 077489f5-7a6d-41ea-a8c8-3ca87478f851
+      responses:
+        '202':
+          description: Команда принята и будет выполнена асинхронно.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeatingCommand'
+              examples:
+                accepted:
+                  value:
+                    id: 6ff421c9-99f7-49e9-a902-0486e299fc08
+                    deviceId: 7a088e38-88f3-42de-9901-55e9ec8b3286
+                    commandType: set_target_temperature
+                    targetPowerState: null
+                    targetTemperature: 23
+                    targetModeId: null
+                    status: accepted
+                    failureReason: null
+                    requestedByUserId: ac6f4c5c-9957-44c6-a71a-09ea9eb0673c
+                    requestedAt: '2026-06-12T09:31:00Z'
+                    publishedAt: null
+                    completedAt: null
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+    get:
+      tags:
+        - Heating commands
+      summary: Получить историю команд устройства
+      description: Возвращает команды управления отоплением для выбранного устройства.
+      operationId: listHeatingCommands
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+        - name: status
+          in: query
+          required: false
+          description: Фильтр по статусу команды.
+          schema:
+            $ref: '#/components/schemas/HeatingCommandStatus'
+        - $ref: '#/components/parameters/FromDateTime'
+        - $ref: '#/components/parameters/ToDateTime'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: История команд устройства.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/HeatingCommand'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /heating/commands/{commandId}:
+    get:
+      tags:
+        - Heating commands
+      summary: Получить команду управления отоплением
+      description: |
+        Возвращает команду и её текущий статус. Используется UI и сценариями
+        автоматизации для отслеживания асинхронного выполнения команды.
+      operationId: getHeatingCommand
+      parameters:
+        - $ref: '#/components/parameters/CommandId'
+      responses:
+        '200':
+          description: Команда найдена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeatingCommand'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /heating/devices/{deviceId}/events:
+    get:
+      tags:
+        - Heating events
+      summary: Получить историю событий отопительного устройства
+      description: |
+        Возвращает историю фактических событий устройства за период.
+        Используется для графиков, просмотра истории и проверки условий сценариев,
+        которым нужны данные за период.
+      operationId: listHeatingEvents
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+        - $ref: '#/components/parameters/FromDateTime'
+        - $ref: '#/components/parameters/ToDateTime'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: История событий устройства.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/HeatingEvent'
+              examples:
+                success:
+                  value:
+                    items:
+                      - id: 5a51e598-40a2-4707-a84e-7f28a6a9e8f4
+                        deviceId: 7a088e38-88f3-42de-9901-55e9ec8b3286
+                        eventType: temperature_changed
+                        currentTemperature: 21.6
+                        targetTemperature: 23
+                        powerState: on
+                        activeModeId: 077489f5-7a6d-41ea-a8c8-3ca87478f851
+                        errorCode: null
+                        sourceEventId: evt-20260612-000001
+                        occurredAt: '2026-06-12T09:30:10Z'
+                        receivedAt: '2026-06-12T09:30:11Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    HouseId:
+      name: houseId
+      in: query
+      required: true
+      description: Идентификатор дома из User & Access Service.
+      schema:
+        type: string
+        format: uuid
+      example: 2d219f2a-559d-42ee-a7c0-7eb85d43be21
+    DeviceId:
+      name: deviceId
+      in: path
+      required: true
+      description: Идентификатор отопительного устройства в Heating Control Service.
+      schema:
+        type: string
+        format: uuid
+      example: 7a088e38-88f3-42de-9901-55e9ec8b3286
+    CommandId:
+      name: commandId
+      in: path
+      required: true
+      description: Идентификатор команды управления отоплением.
+      schema:
+        type: string
+        format: uuid
+      example: 6ff421c9-99f7-49e9-a902-0486e299fc08
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: |
+        Ключ идемпотентности для повторной отправки команды без создания дубля.
+        Рекомендуется для клиентских приложений и сценариев автоматизации.
+      schema:
+        type: string
+        maxLength: 128
+      example: set-temp-7a088e38-20260612-093100
+    FromDateTime:
+      name: from
+      in: query
+      required: false
+      description: Начало периода в формате ISO 8601.
+      schema:
+        type: string
+        format: date-time
+      example: '2026-06-12T00:00:00Z'
+    ToDateTime:
+      name: to
+      in: query
+      required: false
+      description: Конец периода в формате ISO 8601.
+      schema:
+        type: string
+        format: date-time
+      example: '2026-06-12T23:59:59Z'
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Максимальное количество записей в ответе.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 1000
+        default: 100
+
+  schemas:
+    HeatingDevice:
+      type: object
+      required:
+        - id
+        - houseId
+        - installedDeviceId
+        - name
+        - deviceKind
+        - status
+        - supportsTargetTemperature
+        - supportsModes
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        houseId:
+          type: string
+          format: uuid
+          description: Идентификатор дома из User & Access Service.
+        installedDeviceId:
+          type: string
+          format: uuid
+          description: Идентификатор установленного устройства из Device Onboarding Service.
+        name:
+          type: string
+          example: Отопление в гостиной
+        deviceKind:
+          type: string
+          example: radiator_controller
+        status:
+          $ref: '#/components/schemas/HeatingDeviceStatus'
+        supportsTargetTemperature:
+          type: boolean
+        supportsModes:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    HeatingMode:
+      type: object
+      required:
+        - id
+        - deviceId
+        - code
+        - name
+        - isActive
+      properties:
+        id:
+          type: string
+          format: uuid
+        deviceId:
+          type: string
+          format: uuid
+        code:
+          type: string
+          example: comfort
+        name:
+          type: string
+          example: Комфорт
+        description:
+          type: string
+          nullable: true
+        isActive:
+          type: boolean
+
+    HeatingDeviceState:
+      type: object
+      required:
+        - deviceId
+        - powerState
+        - commandStatus
+        - lastEventAt
+        - updatedAt
+      properties:
+        deviceId:
+          type: string
+          format: uuid
+        powerState:
+          $ref: '#/components/schemas/HeatingPowerState'
+        targetTemperature:
+          type: number
+          format: double
+          nullable: true
+          example: 23
+        currentTemperature:
+          type: number
+          format: double
+          nullable: true
+          example: 21.6
+        activeModeId:
+          type: string
+          format: uuid
+          nullable: true
+        commandStatus:
+          $ref: '#/components/schemas/HeatingCurrentCommandStatus'
+        lastEventAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    CreateHeatingCommandRequest:
+      type: object
+      required:
+        - commandType
+      properties:
+        commandType:
+          $ref: '#/components/schemas/HeatingCommandType'
+        targetTemperature:
+          type: number
+          format: double
+          nullable: true
+          minimum: 5
+          maximum: 35
+          description: Целевая температура. Передаётся для commandType=set_target_temperature.
+        targetModeId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Целевой режим. Передаётся для commandType=set_mode.
+
+    HeatingCommand:
+      type: object
+      required:
+        - id
+        - deviceId
+        - commandType
+        - status
+        - requestedByUserId
+        - requestedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        deviceId:
+          type: string
+          format: uuid
+        commandType:
+          $ref: '#/components/schemas/HeatingCommandType'
+        targetPowerState:
+          $ref: '#/components/schemas/NullableHeatingPowerState'
+        targetTemperature:
+          type: number
+          format: double
+          nullable: true
+        targetModeId:
+          type: string
+          format: uuid
+          nullable: true
+        status:
+          $ref: '#/components/schemas/HeatingCommandStatus'
+        failureReason:
+          type: string
+          nullable: true
+        requestedByUserId:
+          type: string
+          format: uuid
+        requestedAt:
+          type: string
+          format: date-time
+        publishedAt:
+          type: string
+          format: date-time
+          nullable: true
+        completedAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    HeatingEvent:
+      type: object
+      required:
+        - id
+        - deviceId
+        - eventType
+        - powerState
+        - sourceEventId
+        - occurredAt
+        - receivedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        deviceId:
+          type: string
+          format: uuid
+        eventType:
+          $ref: '#/components/schemas/HeatingEventType'
+        currentTemperature:
+          type: number
+          format: double
+          nullable: true
+        targetTemperature:
+          type: number
+          format: double
+          nullable: true
+        powerState:
+          $ref: '#/components/schemas/HeatingPowerState'
+        activeModeId:
+          type: string
+          format: uuid
+          nullable: true
+        errorCode:
+          type: string
+          nullable: true
+        sourceEventId:
+          type: string
+          description: Идентификатор события из heating.events для идемпотентной обработки.
+        occurredAt:
+          type: string
+          format: date-time
+        receivedAt:
+          type: string
+          format: date-time
+
+    HeatingDeviceStatus:
+      type: string
+      enum:
+        - active
+        - inactive
+        - offline
+        - error
+        - removed
+
+    HeatingPowerState:
+      type: string
+      enum:
+        - on
+        - off
+
+    NullableHeatingPowerState:
+      type: string
+      nullable: true
+      enum:
+        - on
+        - off
+
+    HeatingCurrentCommandStatus:
+      type: string
+      enum:
+        - idle
+        - pending
+        - failed
+
+    HeatingCommandType:
+      type: string
+      enum:
+        - turn_on
+        - turn_off
+        - set_target_temperature
+        - set_mode
+
+    HeatingCommandStatus:
+      type: string
+      enum:
+        - accepted
+        - published
+        - completed
+        - failed
+        - cancelled
+
+    HeatingEventType:
+      type: string
+      enum:
+        - heating_turned_on
+        - heating_turned_off
+        - temperature_changed
+        - target_temperature_changed
+        - mode_changed
+        - error_detected
+
+    ErrorResponse:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          example: validation_error
+        message:
+          type: string
+          example: Некорректные параметры запроса.
+        details:
+          type: object
+          additionalProperties: true
+          nullable: true
+
+  responses:
+    BadRequest:
+      description: Некорректный запрос.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: Не передан или некорректен JWT.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Forbidden:
+      description: У пользователя нет доступа к дому или устройству.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: Устройство, команда или режим не найдены.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Conflict:
+      description: Конфликт состояния, например уже есть активная команда для устройства.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnprocessableEntity:
+      description: Команда не поддерживается конкретным устройством.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'

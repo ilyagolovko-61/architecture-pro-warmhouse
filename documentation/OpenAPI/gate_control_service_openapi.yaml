@@ -1,0 +1,715 @@
+openapi: 3.0.3
+info:
+  title: Gate Control Service API
+  version: 1.0.0
+  description: |
+    REST API сервиса управления автоматическими воротами.
+
+    Сервис хранит устройства ворот, их текущее состояние, историю команд и
+    фактические события от устройств. Команды принимаются синхронно через REST API,
+    сохраняются в gates schema и далее асинхронно публикуются в топик
+    `gate.commands`. Фактическое выполнение подтверждается событиями устройств из
+    `gate.events`, после чего сервис обновляет статус команды, текущее состояние
+    и историю событий.
+servers:
+  - url: https://api.warmhouse.example.com
+    description: API Gateway
+  - url: http://localhost:8080
+    description: Local development
+
+tags:
+  - name: Gate devices
+    description: Автоматические ворота, доступные пользователю в доме.
+  - name: Gate state
+    description: Текущее состояние ворот.
+  - name: Gate commands
+    description: Команды управления воротами и статусы их выполнения.
+  - name: Gate events
+    description: История фактических событий от устройств ворот.
+
+security:
+  - bearerAuth: []
+
+paths:
+  /gates/devices:
+    get:
+      tags:
+        - Gate devices
+      summary: Получить устройства ворот дома
+      description: Возвращает список устройств автоматических ворот, привязанных к дому.
+      operationId: listGateDevices
+      parameters:
+        - $ref: '#/components/parameters/HouseId'
+        - name: status
+          in: query
+          required: false
+          description: Фильтр по статусу устройства.
+          schema:
+            $ref: '#/components/schemas/GateDeviceStatus'
+      responses:
+        '200':
+          description: Список устройств ворот.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/GateDevice'
+              examples:
+                success:
+                  value:
+                    items:
+                      - id: 0d5d6f1c-bf2a-47c8-8ac5-50dbab95c1d2
+                        houseId: 2d219f2a-559d-42ee-a7c0-7eb85d43be21
+                        installedDeviceId: 5c0b0b3e-ec05-4eb3-9e14-035bb5e01e3f
+                        name: Въездные ворота
+                        deviceKind: sliding_gate_controller
+                        status: active
+                        supportsStop: true
+                        supportsLock: true
+                        supportsPartialOpen: false
+                        createdAt: '2026-06-12T09:00:00Z'
+                        updatedAt: '2026-06-12T09:00:00Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /gates/devices/{deviceId}:
+    get:
+      tags:
+        - Gate devices
+      summary: Получить устройство ворот
+      description: Возвращает карточку устройства ворот без истории событий.
+      operationId: getGateDevice
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+      responses:
+        '200':
+          description: Устройство ворот найдено.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GateDevice'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /gates/devices/{deviceId}/state:
+    get:
+      tags:
+        - Gate state
+      summary: Получить текущее состояние ворот
+      description: Возвращает актуальный snapshot состояния устройства из gate_device_state.
+      operationId: getGateDeviceState
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+      responses:
+        '200':
+          description: Текущее состояние ворот.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GateDeviceState'
+              examples:
+                success:
+                  value:
+                    deviceId: 0d5d6f1c-bf2a-47c8-8ac5-50dbab95c1d2
+                    positionState: closed
+                    lockState: unlocked
+                    openPercent: 0
+                    obstacleDetected: false
+                    lastErrorCode: null
+                    lastEventAt: '2026-06-12T09:30:10Z'
+                    updatedAt: '2026-06-12T09:30:11Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /gates/devices/{deviceId}/commands:
+    post:
+      tags:
+        - Gate commands
+      summary: Создать команду управления воротами
+      description: |
+        Создаёт команду для устройства ворот и возвращает её идентификатор.
+        Метод не ждёт фактического выполнения команды устройством. После сохранения
+        команда публикуется в `gate.commands`, а результат выполнения позже
+        отражается в статусе команды и текущем состоянии устройства.
+      operationId: createGateCommand
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateGateCommandRequest'
+            examples:
+              open:
+                summary: Открыть ворота
+                value:
+                  commandType: open
+              close:
+                summary: Закрыть ворота
+                value:
+                  commandType: close
+              stop:
+                summary: Остановить движение ворот
+                value:
+                  commandType: stop
+              lock:
+                summary: Заблокировать управление воротами
+                value:
+                  commandType: lock
+      responses:
+        '202':
+          description: Команда принята и будет выполнена асинхронно.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GateCommand'
+              examples:
+                accepted:
+                  value:
+                    id: 93b19557-3a37-4b95-b661-70fd9d73e6d5
+                    deviceId: 0d5d6f1c-bf2a-47c8-8ac5-50dbab95c1d2
+                    commandType: open
+                    targetPositionState: open
+                    targetLockState: null
+                    targetOpenPercent: null
+                    status: accepted
+                    failureReason: null
+                    requestedByUserId: ac6f4c5c-9957-44c6-a71a-09ea9eb0673c
+                    requestedAt: '2026-06-12T09:31:00Z'
+                    publishedAt: null
+                    completedAt: null
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+    get:
+      tags:
+        - Gate commands
+      summary: Получить историю команд ворот
+      description: Возвращает команды управления воротами для выбранного устройства.
+      operationId: listGateCommands
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+        - name: status
+          in: query
+          required: false
+          description: Фильтр по статусу команды.
+          schema:
+            $ref: '#/components/schemas/GateCommandStatus'
+        - $ref: '#/components/parameters/FromDateTime'
+        - $ref: '#/components/parameters/ToDateTime'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: История команд ворот.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/GateCommand'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /gates/commands/{commandId}:
+    get:
+      tags:
+        - Gate commands
+      summary: Получить команду управления воротами
+      description: Возвращает команду и её текущий статус.
+      operationId: getGateCommand
+      parameters:
+        - $ref: '#/components/parameters/CommandId'
+      responses:
+        '200':
+          description: Команда найдена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GateCommand'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /gates/devices/{deviceId}/events:
+    get:
+      tags:
+        - Gate events
+      summary: Получить историю событий ворот
+      description: |
+        Возвращает историю фактических событий от устройства ворот за период.
+        Используется для просмотра истории и проверки сценариев автоматизации.
+      operationId: listGateEvents
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+        - $ref: '#/components/parameters/FromDateTime'
+        - $ref: '#/components/parameters/ToDateTime'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: История событий ворот.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/GateEvent'
+              examples:
+                success:
+                  value:
+                    items:
+                      - id: 23f1715d-49ca-4755-a450-d3e7415968cb
+                        deviceId: 0d5d6f1c-bf2a-47c8-8ac5-50dbab95c1d2
+                        eventType: gate_closed
+                        positionState: closed
+                        lockState: unlocked
+                        openPercent: 0
+                        obstacleDetected: false
+                        errorCode: null
+                        sourceEventId: evt-20260612-000011
+                        occurredAt: '2026-06-12T09:30:10Z'
+                        receivedAt: '2026-06-12T09:30:11Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    HouseId:
+      name: houseId
+      in: query
+      required: true
+      description: Идентификатор дома из User & Access Service.
+      schema:
+        type: string
+        format: uuid
+      example: 2d219f2a-559d-42ee-a7c0-7eb85d43be21
+    DeviceId:
+      name: deviceId
+      in: path
+      required: true
+      description: Идентификатор устройства ворот в Gate Control Service.
+      schema:
+        type: string
+        format: uuid
+      example: 0d5d6f1c-bf2a-47c8-8ac5-50dbab95c1d2
+    CommandId:
+      name: commandId
+      in: path
+      required: true
+      description: Идентификатор команды управления воротами.
+      schema:
+        type: string
+        format: uuid
+      example: 93b19557-3a37-4b95-b661-70fd9d73e6d5
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: |
+        Ключ идемпотентности для повторной отправки команды без создания дубля.
+        Рекомендуется для клиентских приложений и сценариев автоматизации.
+      schema:
+        type: string
+        maxLength: 128
+      example: open-gate-0d5d6f1c-20260612-093100
+    FromDateTime:
+      name: from
+      in: query
+      required: false
+      description: Начало периода в формате ISO 8601.
+      schema:
+        type: string
+        format: date-time
+      example: '2026-06-12T00:00:00Z'
+    ToDateTime:
+      name: to
+      in: query
+      required: false
+      description: Конец периода в формате ISO 8601.
+      schema:
+        type: string
+        format: date-time
+      example: '2026-06-12T23:59:59Z'
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Максимальное количество записей в ответе.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 1000
+        default: 100
+
+  schemas:
+    GateDevice:
+      type: object
+      required:
+        - id
+        - houseId
+        - installedDeviceId
+        - name
+        - deviceKind
+        - status
+        - supportsStop
+        - supportsLock
+        - supportsPartialOpen
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        houseId:
+          type: string
+          format: uuid
+          description: Идентификатор дома из User & Access Service.
+        installedDeviceId:
+          type: string
+          format: uuid
+          description: Идентификатор установленного устройства из Device Onboarding Service.
+        name:
+          type: string
+          example: Въездные ворота
+        deviceKind:
+          type: string
+          example: sliding_gate_controller
+        status:
+          $ref: '#/components/schemas/GateDeviceStatus'
+        supportsStop:
+          type: boolean
+        supportsLock:
+          type: boolean
+        supportsPartialOpen:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    GateDeviceState:
+      type: object
+      required:
+        - deviceId
+        - positionState
+        - lockState
+        - obstacleDetected
+        - lastEventAt
+        - updatedAt
+      properties:
+        deviceId:
+          type: string
+          format: uuid
+        positionState:
+          $ref: '#/components/schemas/GatePositionState'
+        lockState:
+          $ref: '#/components/schemas/GateLockState'
+        openPercent:
+          type: integer
+          nullable: true
+          minimum: 0
+          maximum: 100
+        obstacleDetected:
+          type: boolean
+        lastErrorCode:
+          type: string
+          nullable: true
+        lastEventAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    CreateGateCommandRequest:
+      type: object
+      required:
+        - commandType
+      properties:
+        commandType:
+          $ref: '#/components/schemas/GateCommandType'
+        targetOpenPercent:
+          type: integer
+          nullable: true
+          minimum: 0
+          maximum: 100
+          description: Целевой процент открытия. Передаётся для commandType=partial_open.
+
+    GateCommand:
+      type: object
+      required:
+        - id
+        - deviceId
+        - commandType
+        - status
+        - requestedByUserId
+        - requestedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        deviceId:
+          type: string
+          format: uuid
+        commandType:
+          $ref: '#/components/schemas/GateCommandType'
+        targetPositionState:
+          $ref: '#/components/schemas/NullableGatePositionState'
+        targetLockState:
+          $ref: '#/components/schemas/NullableGateLockState'
+        targetOpenPercent:
+          type: integer
+          nullable: true
+          minimum: 0
+          maximum: 100
+        status:
+          $ref: '#/components/schemas/GateCommandStatus'
+        failureReason:
+          type: string
+          nullable: true
+        requestedByUserId:
+          type: string
+          format: uuid
+        requestedAt:
+          type: string
+          format: date-time
+        publishedAt:
+          type: string
+          format: date-time
+          nullable: true
+        completedAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    GateEvent:
+      type: object
+      required:
+        - id
+        - deviceId
+        - eventType
+        - positionState
+        - lockState
+        - obstacleDetected
+        - sourceEventId
+        - occurredAt
+        - receivedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        deviceId:
+          type: string
+          format: uuid
+        eventType:
+          $ref: '#/components/schemas/GateEventType'
+        positionState:
+          $ref: '#/components/schemas/GatePositionState'
+        lockState:
+          $ref: '#/components/schemas/GateLockState'
+        openPercent:
+          type: integer
+          nullable: true
+          minimum: 0
+          maximum: 100
+        obstacleDetected:
+          type: boolean
+        errorCode:
+          type: string
+          nullable: true
+        sourceEventId:
+          type: string
+          description: Идентификатор события из gate.events для идемпотентной обработки.
+        occurredAt:
+          type: string
+          format: date-time
+        receivedAt:
+          type: string
+          format: date-time
+
+    GateDeviceStatus:
+      type: string
+      enum:
+        - active
+        - inactive
+        - offline
+        - error
+        - removed
+
+    GatePositionState:
+      type: string
+      enum:
+        - open
+        - closed
+        - opening
+        - closing
+        - stopped
+        - unknown
+
+    NullableGatePositionState:
+      type: string
+      nullable: true
+      enum:
+        - open
+        - closed
+        - opening
+        - closing
+        - stopped
+        - unknown
+
+    GateLockState:
+      type: string
+      enum:
+        - locked
+        - unlocked
+        - unknown
+
+    NullableGateLockState:
+      type: string
+      nullable: true
+      enum:
+        - locked
+        - unlocked
+        - unknown
+
+    GateCommandType:
+      type: string
+      enum:
+        - open
+        - close
+        - stop
+        - lock
+        - unlock
+        - partial_open
+
+    GateCommandStatus:
+      type: string
+      enum:
+        - accepted
+        - published
+        - completed
+        - failed
+        - cancelled
+
+    GateEventType:
+      type: string
+      enum:
+        - gate_opened
+        - gate_closed
+        - gate_opening
+        - gate_closing
+        - gate_stopped
+        - gate_locked
+        - gate_unlocked
+        - obstacle_detected
+        - error_detected
+
+    ErrorResponse:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          example: validation_error
+        message:
+          type: string
+          example: Некорректные параметры запроса.
+        details:
+          type: object
+          additionalProperties: true
+          nullable: true
+
+  responses:
+    BadRequest:
+      description: Некорректный запрос.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: Не передан или некорректен JWT.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Forbidden:
+      description: У пользователя нет доступа к дому или устройству.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: Устройство ворот или команда не найдены.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Conflict:
+      description: Конфликт состояния, например уже есть активная команда для устройства.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnprocessableEntity:
+      description: Команда не поддерживается устройством или невозможна в текущем состоянии.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'

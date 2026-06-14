@@ -1,0 +1,86 @@
+@startuml
+title ER Diagram — lighting schema
+
+hide circle
+skinparam linetype ortho
+
+entity "lighting_devices" as lighting_devices {
+    * id : uuid <<PK>>
+    --
+    * house_id : uuid
+    * external_device_id : uuid
+    * name : varchar
+    * device_kind : varchar
+    * status : varchar
+    * supports_brightness : boolean
+    * supports_color_temperature : boolean
+    * supports_color : boolean
+    * created_at : timestamp
+    * updated_at : timestamp
+}
+
+entity "lighting_device_state" as lighting_device_state {
+    * device_id : uuid <<PK, FK>>
+    --
+    * power_state : varchar
+    brightness_percent : integer
+    color_temperature_kelvin : integer
+    color_hex : varchar
+    last_error_code : varchar
+    * last_event_at : timestamp
+    * updated_at : timestamp
+}
+
+entity "lighting_commands" as lighting_commands {
+    * id : uuid <<PK>>
+    --
+    * device_id : uuid <<FK>>
+    * command_type : varchar
+    target_power_state : varchar
+    target_brightness_percent : integer
+    target_color_temperature_kelvin : integer
+    target_color_hex : varchar
+    * status : varchar
+    failure_reason : text
+    * requested_by_user_id : uuid
+    * requested_at : timestamp
+    published_at : timestamp
+    completed_at : timestamp
+}
+
+entity "lighting_events" as lighting_events {
+    * id : uuid <<PK>>
+    --
+    * device_id : uuid <<FK>>
+    * event_type : varchar
+    * power_state : varchar
+    brightness_percent : integer
+    color_temperature_kelvin : integer
+    color_hex : varchar
+    error_code : varchar
+    * source_event_id : varchar
+    * occurred_at : timestamp
+    * received_at : timestamp
+}
+
+lighting_devices ||--|| lighting_device_state : "has current state"
+lighting_devices ||--o{ lighting_commands : "receives commands"
+lighting_devices ||--o{ lighting_events : "produces events"
+
+note bottom of lighting_commands
+  Команды сохраняются перед публикацией
+  в lighting.commands и обновляются после
+  получения фактических событий из lighting.events.
+  Таблица хранит историю действий пользователя
+  и статусы их выполнения.
+end note
+
+note bottom of lighting_events
+  События хранят историю фактического состояния света:
+  включение/выключение, изменение яркости,
+  цветовой температуры, цвета и ошибки устройства.
+  Последнее валидное событие обновляет
+  lighting_device_state.
+end note
+
+@enduml

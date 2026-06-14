@@ -1,0 +1,303 @@
+asyncapi: 3.1.0
+info:
+  title: Video Surveillance Service AsyncAPI
+  version: 1.0.0
+  description: >
+    Асинхронные контракты между Video Surveillance Service и Partner Device
+    Adapter.
+
+
+    Video Surveillance Service публикует команды управления камерами
+
+    в топик `video.commands`. Partner Device Adapter читает эти команды,
+
+    преобразует их в протокол конкретного устройства и отправляет устройству.
+
+
+    Partner Device Adapter публикует фактические события камер
+
+    в топик `video.events`. Video Surveillance Service читает эти события,
+
+    сохраняет их в `video_events`, обновляет `video_device_state`, статусы
+
+    команд в `video_commands` и метаданные медиа.
+defaultContentType: application/json
+servers:
+  messageBroker:
+    host: 'broker.warmhouse.example.com:9092'
+    protocol: kafka
+    description: Брокер сообщений To-Be экосистемы умного дома.
+  localBroker:
+    host: 'localhost:9092'
+    protocol: kafka
+    description: Локальный брокер для разработки.
+channels:
+  video.commands:
+    address: video.commands
+    messages:
+      publishVideoCommand.message:
+        $ref: '#/components/messages/VideoCommandMessage'
+    description: |
+      Топик команд для камер видеонаблюдения.
+      Producer: Video Surveillance Service.
+      Consumer: Partner Device Adapter.
+  video.events:
+    address: video.events
+    messages:
+      consumeVideoEvent.message:
+        $ref: '#/components/messages/VideoEventMessage'
+    description: |
+      Топик фактических событий от камер видеонаблюдения.
+      Producer: Partner Device Adapter.
+      Consumer: Video Surveillance Service.
+operations:
+  publishVideoCommand:
+    action: send
+    channel:
+      $ref: '#/channels/video.commands'
+    summary: Опубликовать команду управления камерой
+    description: |
+      Сообщение публикуется фоновой джобой Video Command Publisher Job после
+      чтения принятой команды из `video_commands`.
+    messages:
+      - $ref: '#/channels/video.commands/messages/publishVideoCommand.message'
+  consumeVideoEvent:
+    action: receive
+    channel:
+      $ref: '#/channels/video.events'
+    summary: Получить фактическое событие камеры
+    description: |
+      Сообщение читается Video Events Queue Adapter. Consumer должен
+      обрабатывать `sourceEventId` идемпотентно.
+    messages:
+      - $ref: '#/channels/video.events/messages/consumeVideoEvent.message'
+components:
+  messages:
+    VideoCommandMessage:
+      name: VideoCommandMessage
+      title: Команда камере
+      summary: Команда, которую Video Surveillance Service отправляет в Partner Device Adapter.
+      contentType: application/json
+      headers:
+        $ref: '#/components/schemas/MessageHeaders'
+      payload:
+        $ref: '#/components/schemas/VideoCommandPayload'
+      examples:
+        - name: startRecording
+          summary: Начать запись
+          headers:
+            messageId: msg-20260612-000031
+            correlationId: d5a228c8-2cf2-4c1d-8972-2b16c5fcf78d
+            producedAt: '2026-06-12T09:31:01Z'
+          payload:
+            commandId: d5a228c8-2cf2-4c1d-8972-2b16c5fcf78d
+            deviceId: c78a8d5b-4ef3-4357-a6ad-90cf1856e0c1
+            externalDeviceId: c0b683b3-4489-4a37-83b8-7dcaf781313c
+            commandType: start_recording
+            targetStreamState: streaming
+            targetRecordingState: recording
+            targetPrivacyModeEnabled: false
+            requestedByUserId: ac6f4c5c-9957-44c6-a71a-09ea9eb0673c
+            requestedAt: '2026-06-12T09:31:00Z'
+            publishedAt: '2026-06-12T09:31:01Z'
+    VideoEventMessage:
+      name: VideoEventMessage
+      title: Фактическое событие камеры
+      summary: Событие, которое Partner Device Adapter отправляет в Video Surveillance Service.
+      contentType: application/json
+      headers:
+        $ref: '#/components/schemas/MessageHeaders'
+      payload:
+        $ref: '#/components/schemas/VideoEventPayload'
+      examples:
+        - name: recordingStarted
+          summary: Камера сообщила новое фактическое состояние
+          headers:
+            messageId: msg-20260612-000032
+            correlationId: d5a228c8-2cf2-4c1d-8972-2b16c5fcf78d
+            producedAt: '2026-06-12T09:31:05Z'
+          payload:
+            sourceEventId: evt-20260612-000031
+            commandId: d5a228c8-2cf2-4c1d-8972-2b16c5fcf78d
+            deviceId: c78a8d5b-4ef3-4357-a6ad-90cf1856e0c1
+            externalDeviceId: c0b683b3-4489-4a37-83b8-7dcaf781313c
+            eventType: recording_started
+            streamState: streaming
+            recordingState: recording
+            privacyModeEnabled: false
+            streamUrl: https://video.warmhouse.example.com/live/c78a8d5b/index.m3u8
+            videoMetadataId: 86f02a48-3fe5-442f-a5f6-5b2a6a78b2c6
+            snapshotId: null
+            errorCode: null
+            occurredAt: '2026-06-12T09:31:04Z'
+            receivedAt: '2026-06-12T09:31:05Z'
+  schemas:
+    MessageHeaders:
+      type: object
+      required:
+        - messageId
+        - producedAt
+      properties:
+        messageId:
+          type: string
+          description: Уникальный идентификатор сообщения в брокере.
+          example: msg-20260612-000031
+        correlationId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Идентификатор команды для связи команды и последующего события.
+        producedAt:
+          type: string
+          format: date-time
+          description: Время публикации сообщения producer-компонентом.
+    VideoCommandPayload:
+      type: object
+      required:
+        - commandId
+        - deviceId
+        - externalDeviceId
+        - commandType
+        - requestedByUserId
+        - requestedAt
+        - publishedAt
+      properties:
+        commandId:
+          type: string
+          format: uuid
+          description: Идентификатор записи в `video_commands`.
+        deviceId:
+          type: string
+          format: uuid
+          description: Идентификатор камеры в Video Surveillance Service.
+        externalDeviceId:
+          type: string
+          description: Идентификатор устройства для Partner Device Adapter.
+        commandType:
+          $ref: '#/components/schemas/VideoCommandType'
+        targetStreamState:
+          $ref: '#/components/schemas/NullableVideoStreamState'
+        targetRecordingState:
+          $ref: '#/components/schemas/NullableVideoRecordingState'
+        targetPrivacyModeEnabled:
+          type: boolean
+          nullable: true
+        requestedByUserId:
+          type: string
+          format: uuid
+          description: 'Пользователь, который создал команду.'
+        requestedAt:
+          type: string
+          format: date-time
+          description: Время создания команды в Video Surveillance Service.
+        publishedAt:
+          type: string
+          format: date-time
+          description: Время публикации команды в `video.commands`.
+    VideoEventPayload:
+      type: object
+      required:
+        - sourceEventId
+        - deviceId
+        - externalDeviceId
+        - eventType
+        - streamState
+        - recordingState
+        - privacyModeEnabled
+        - occurredAt
+        - receivedAt
+      properties:
+        sourceEventId:
+          type: string
+          description: Уникальный идентификатор события от Partner Device Adapter или устройства.
+        commandId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Идентификатор команды, если событие является результатом команды.
+        deviceId:
+          type: string
+          format: uuid
+          description: Идентификатор камеры в Video Surveillance Service.
+        externalDeviceId:
+          type: string
+          description: Идентификатор устройства в Partner Device Adapter.
+        eventType:
+          $ref: '#/components/schemas/VideoEventType'
+        streamState:
+          $ref: '#/components/schemas/VideoStreamState'
+        recordingState:
+          $ref: '#/components/schemas/VideoRecordingState'
+        privacyModeEnabled:
+          type: boolean
+        streamUrl:
+          type: string
+          nullable: true
+          format: uri
+        videoMetadataId:
+          type: string
+          format: uuid
+          nullable: true
+        snapshotId:
+          type: string
+          format: uuid
+          nullable: true
+        errorCode:
+          type: string
+          nullable: true
+          description: Код ошибки устройства или адаптера.
+        occurredAt:
+          type: string
+          format: date-time
+          description: 'Время, когда событие фактически произошло на устройстве.'
+        receivedAt:
+          type: string
+          format: date-time
+          description: 'Время, когда Partner Device Adapter получил событие от устройства.'
+    VideoCommandType:
+      type: string
+      enum:
+        - start_stream
+        - stop_stream
+        - start_recording
+        - stop_recording
+        - take_snapshot
+        - enable_privacy_mode
+        - disable_privacy_mode
+    VideoEventType:
+      type: string
+      enum:
+        - stream_started
+        - stream_stopped
+        - recording_started
+        - recording_stopped
+        - snapshot_created
+        - privacy_mode_enabled
+        - privacy_mode_disabled
+        - error_detected
+    VideoStreamState:
+      type: string
+      enum:
+        - streaming
+        - stopped
+        - unavailable
+    NullableVideoStreamState:
+      type: string
+      nullable: true
+      enum:
+        - streaming
+        - stopped
+        - unavailable
+    VideoRecordingState:
+      type: string
+      enum:
+        - recording
+        - stopped
+        - unavailable
+    NullableVideoRecordingState:
+      type: string
+      nullable: true
+      enum:
+        - recording
+        - stopped
+        - unavailable

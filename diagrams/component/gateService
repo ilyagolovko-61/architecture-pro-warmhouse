@@ -1,0 +1,41 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Component.puml
+
+title Component Diagram — Gate Control Service
+
+Container_Ext(apiGateway, "API Gateway", "Container", "Единая точка входа для frontend и внешних клиентов")
+Container_Ext(partnerDeviceAdapter, "Partner Device Adapter", "Microservice", "Преобразует команды из топиков в протоколы устройств и публикует события устройств")
+
+ContainerQueue(gateCommandsTopic, "gate.commands", "Message Topic", "Команды для автоматических ворот")
+ContainerQueue(gateEventsTopic, "gate.events", "Message Topic", "Фактические события от автоматических ворот")
+
+ContainerDb(gatesSchema, "schema gates", "PostgreSQL schema", "Устройства ворот, команды, текущее состояние, история событий")
+
+Container_Boundary(gateService, "Gate Control Service") {
+    Component(apiController, "Gate API Controller", "REST Controller", "Принимает HTTP-запросы на управление воротами и получение состояния")
+
+    Component(applicationService, "Gate Application Service", "Application Component", "Выполняет use cases: открыть/закрыть ворота, остановить движение, заблокировать управление, получить состояние")
+
+    Component(repository, "Gate Repository", "Repository", "Читает и пишет данные ворот в schema gates")
+
+    Component(commandPublisherJob, "Gate Command Publisher Job", "Background Job", "Периодически читает принятые команды из schema gates, помечает их опубликованными и отправляет в gate.commands")
+
+    Component(eventsQueueAdapter, "Gate Events Queue Adapter", "Message Consumer", "Слушает gate.events, сохраняет фактические события, обновляет текущее состояние и статусы команд в schema gates")
+}
+
+Rel(apiGateway, apiController, "Вызывает API ворот", "HTTP/JSON")
+
+Rel(apiController, applicationService, "Передаёт команды и запросы пользователя")
+Rel(applicationService, repository, "Читает/сохраняет состояние, команды и историю событий")
+Rel(repository, gatesSchema, "SQL")
+
+Rel(commandPublisherJob, gatesSchema, "Читает принятые команды и обновляет статус публикации", "SQL")
+Rel(commandPublisherJob, gateCommandsTopic, "Публикует команды", "OpenGate, CloseGate, StopGate, LockGate")
+
+Rel(gateCommandsTopic, partnerDeviceAdapter, "Передаёт команды устройствам")
+
+Rel(partnerDeviceAdapter, gateEventsTopic, "Публикует фактические события устройств", "GateOpened, GateClosed, GateStopped, ObstacleDetected")
+Rel(gateEventsTopic, eventsQueueAdapter, "Передаёт события автоматических ворот")
+Rel(eventsQueueAdapter, gatesSchema, "Сохраняет события, обновляет состояние и статусы команд", "SQL")
+
+@enduml

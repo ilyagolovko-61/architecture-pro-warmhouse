@@ -1,0 +1,130 @@
+@startuml
+title ER Diagram — video schema
+
+hide circle
+skinparam linetype ortho
+
+entity "video_devices" as video_devices {
+    * id : uuid <<PK>>
+    --
+    * house_id : uuid
+    * external_device_id : uuid
+    * name : varchar
+    * device_kind : varchar
+    * status : varchar
+    * supports_recording : boolean
+    * supports_snapshot : boolean
+    * supports_privacy_mode : boolean
+    * created_at : timestamp
+    * updated_at : timestamp
+}
+
+entity "video_device_state" as video_device_state {
+    * device_id : uuid <<PK, FK>>
+    --
+    * stream_state : varchar
+    * recording_state : varchar
+    * privacy_mode_enabled : boolean
+    stream_url : varchar
+    last_error_code : varchar
+    * last_event_at : timestamp
+    * updated_at : timestamp
+}
+
+entity "video_commands" as video_commands {
+    * id : uuid <<PK>>
+    --
+    * device_id : uuid <<FK>>
+    * command_type : varchar
+    target_stream_state : varchar
+    target_recording_state : varchar
+    target_privacy_mode_enabled : boolean
+    * status : varchar
+    failure_reason : text
+    * requested_by_user_id : uuid
+    * requested_at : timestamp
+    published_at : timestamp
+    completed_at : timestamp
+}
+
+entity "video_events" as video_events {
+    * id : uuid <<PK>>
+    --
+    * device_id : uuid <<FK>>
+    * event_type : varchar
+    * stream_state : varchar
+    * recording_state : varchar
+    * privacy_mode_enabled : boolean
+    stream_url : varchar
+    video_metadata_id : uuid <<FK>>
+    snapshot_id : uuid <<FK>>
+    error_code : varchar
+    * source_event_id : varchar
+    * occurred_at : timestamp
+    * received_at : timestamp
+}
+
+entity "video_metadata" as video_metadata {
+    * id : uuid <<PK>>
+    --
+    * device_id : uuid <<FK>>
+    * storage_object_key : varchar
+    * status : varchar
+    * started_at : timestamp
+    ended_at : timestamp
+    duration_seconds : integer
+    * created_at : timestamp
+    * updated_at : timestamp
+}
+
+entity "video_snapshots" as video_snapshots {
+    * id : uuid <<PK>>
+    --
+    * device_id : uuid <<FK>>
+    * storage_object_key : varchar
+    * captured_at : timestamp
+    * created_at : timestamp
+}
+
+video_devices ||--|| video_device_state : "has current state"
+video_devices ||--o{ video_commands : "receives commands"
+video_devices ||--o{ video_events : "produces events"
+video_devices ||--o{ video_metadata : "has video metadata"
+video_devices ||--o{ video_snapshots : "has snapshots"
+
+video_metadata ||--o{ video_events : "referenced by events"
+video_snapshots ||--o{ video_events : "referenced by events"
+
+note bottom of video_commands
+  Команды сохраняются перед публикацией
+  в video.commands и обновляются после
+  получения фактических событий из video.events.
+  Таблица хранит историю действий пользователя
+  и статусы их выполнения.
+end note
+
+note bottom of video_events
+  События хранят историю фактического состояния камер:
+  запуск/остановку трансляции, запись, снимки,
+  режим приватности и ошибки устройства.
+  Последнее валидное событие обновляет
+  video_device_state.
+end note
+
+note bottom of video_metadata
+  Таблица хранит только метаданные видеозаписей.
+  Файлы размещаются в Video Storage и связываются
+  через storage_object_key.
+  Временные ссылки и размер файла запрашиваются
+  у Video Storage, а не хранятся статически.
+end note
+
+note bottom of video_snapshots
+  Таблица хранит только метаданные снимков.
+  Изображения размещаются в Video Storage и связываются
+  через storage_object_key.
+  Временные ссылки запрашиваются у Video Storage,
+  а не хранятся статически.
+end note
+
+@enduml
