@@ -9,6 +9,7 @@ Container_Ext(videoStorage, "Video Storage", "Object Storage / File Storage", "�
 
 ContainerQueue(videoCommandsTopic, "video.commands", "Message Topic", "Команды для камер видеонаблюдения")
 ContainerQueue(videoEventsTopic, "video.events", "Message Topic", "Фактические события от камер видеонаблюдения")
+ContainerQueue(actionRequestsTopic, "automation.action-requests", "Message Topic", "Запросы сценариев автоматизации на выполнение действий")
 
 ContainerDb(videoSchema, "schema video", "PostgreSQL schema", "Камеры, команды, текущее состояние, история событий, метаданные записей и снимков")
 
@@ -24,6 +25,8 @@ Container_Boundary(videoService, "Video Surveillance Service") {
     Component(commandPublisherJob, "Video Command Publisher Job", "Background Job", "Периодически читает принятые команды из schema video, помечает их опубликованными и отправляет в video.commands")
 
     Component(eventsQueueAdapter, "Video Events Queue Adapter", "Message Consumer", "Слушает video.events, сохраняет фактические события, обновляет текущее состояние, статусы команд и метаданные медиа в schema video")
+
+    Component(automationActionQueueAdapter, "Automation Action Queue Adapter", "Message Consumer", "Слушает automation.action-requests и создаёт команды видеонаблюдения для адресованных Video Surveillance Service действий")
 }
 
 Rel(apiGateway, apiController, "Вызывает API видеонаблюдения", "HTTP/JSON")
@@ -43,5 +46,8 @@ Rel(videoCommandsTopic, partnerDeviceAdapter, "Передаёт команды �
 Rel(partnerDeviceAdapter, videoEventsTopic, "Публикует фактические события устройств", "StreamStarted, RecordingStarted, SnapshotCreated")
 Rel(videoEventsTopic, eventsQueueAdapter, "Передаёт события камер")
 Rel(eventsQueueAdapter, videoSchema, "Сохраняет события, обновляет состояние, статусы команд и метаданные медиа", "SQL")
+
+Rel(actionRequestsTopic, automationActionQueueAdapter, "Передаёт запросы сценариев на действия видеонаблюдения")
+Rel(automationActionQueueAdapter, videoSchema, "Создаёт команды видеонаблюдения и сохраняет связь с actionRequestId", "SQL")
 
 @enduml

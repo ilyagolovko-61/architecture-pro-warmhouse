@@ -1,0 +1,53 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Component.puml
+
+title Component Diagram - Automation Scenario Service
+
+Container_Ext(apiGateway, "API Gateway", "Container", "Единая точка входа для frontend и внешних клиентов")
+Container_Ext(accessService, "User & Access Service", "Microservice", "Проверяет пользователя, дома и права доступа")
+Container_Ext(domainServices, "Domain Services", "Microservices", "Heating, Lighting, Gate и Video сервисы")
+
+ContainerQueue(heatingEventsTopic, "heating.events", "Message Topic", "Фактические события отопительных устройств")
+ContainerQueue(lightingEventsTopic, "lighting.events", "Message Topic", "Фактические события световых устройств")
+ContainerQueue(gateEventsTopic, "gate.events", "Message Topic", "Фактические события ворот")
+ContainerQueue(videoEventsTopic, "video.events", "Message Topic", "Фактические события видеонаблюдения")
+ContainerQueue(actionRequestsTopic, "automation.action-requests", "Message Topic", "Запросы Automation Scenario Service на выполнение доменных действий")
+
+ContainerDb(automationSchema, "schema automation", "PostgreSQL schema", "Сценарии, условия, действия, обработанные события и история запусков")
+
+Container_Boundary(automationService, "Automation Scenario Service") {
+    Component(apiController, "Automation API Controller", "REST Controller", "Принимает HTTP-запросы на создание, изменение, запуск и просмотр сценариев")
+
+    Component(applicationService, "Automation Application Service", "Application Component", "Выполняет use cases управления сценариями и ручного запуска")
+
+    Component(scenarioEvaluator, "Scenario Evaluator", "Domain Component", "Проверяет условия сценария по событию или расписанию и формирует действия")
+
+    Component(schedulerJob, "Scenario Scheduler Job", "Background Job", "Запускает сценарии с trigger_type=schedule по расписанию")
+
+    Component(eventsQueueAdapter, "Domain Events Queue Adapter", "Message Consumer", "Слушает события доменных сервисов и запускает подходящие сценарии")
+
+    Component(actionPublisherJob, "Automation Action Publisher Job", "Background Job", "Публикует подготовленные действия в automation.action-requests")
+
+    Component(repository, "Automation Repository", "Repository", "Читает и пишет сценарии, условия, действия, события и историю запусков в schema automation")
+}
+
+Rel(apiGateway, apiController, "Вызывает API автоматизации", "HTTP/JSON")
+Rel(apiController, applicationService, "Передаёт команды пользователя")
+Rel(applicationService, accessService, "Проверяет доступ пользователя к дому", "HTTP/JSON")
+Rel(applicationService, repository, "Читает/сохраняет сценарии и запуски")
+
+Rel(eventsQueueAdapter, heatingEventsTopic, "Читает события")
+Rel(eventsQueueAdapter, lightingEventsTopic, "Читает события")
+Rel(eventsQueueAdapter, gateEventsTopic, "Читает события")
+Rel(eventsQueueAdapter, videoEventsTopic, "Читает события")
+Rel(eventsQueueAdapter, scenarioEvaluator, "Передаёт событие для проверки сценариев")
+
+Rel(schedulerJob, scenarioEvaluator, "Запускает сценарии по расписанию")
+Rel(scenarioEvaluator, repository, "Читает сценарии и сохраняет executions")
+Rel(actionPublisherJob, automationSchema, "Читает ожидающие публикации действия и обновляет статус", "SQL")
+Rel(actionPublisherJob, actionRequestsTopic, "Публикует запросы на действия", "AutomationActionRequested")
+
+Rel(repository, automationSchema, "SQL")
+Rel(actionRequestsTopic, domainServices, "Передаёт запросы на выполнение действий")
+
+@enduml

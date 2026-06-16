@@ -1,0 +1,186 @@
+asyncapi: 3.1.0
+info:
+  title: Device Lifecycle Events AsyncAPI
+  version: 1.0.0
+  description: >
+    Общий асинхронный контракт для событий жизненного цикла подключённых
+    устройств.
+
+
+    Device Onboarding Service публикует события в топик `devices.events`
+    после регистрации, активации или отвязки устройства. Доменные сервисы
+    Heating Control Service, Lighting Control Service, Gate Control Service и
+    Video Surveillance Service читают эти события и при необходимости создают
+    или обновляют свои доменные записи по `installedDeviceId`.
+defaultContentType: application/json
+servers:
+  messageBroker:
+    host: 'broker.warmhouse.example.com:9092'
+    protocol: kafka
+    description: Брокер сообщений To-Be экосистемы умного дома.
+  localBroker:
+    host: 'localhost:9092'
+    protocol: kafka
+    description: Локальный брокер для разработки.
+channels:
+  devices.events:
+    address: devices.events
+    messages:
+      consumeDeviceLifecycleEvent.message:
+        $ref: '#/components/messages/DeviceLifecycleEventMessage'
+    description: |
+      Топик событий жизненного цикла подключённых устройств.
+      Producer: Device Onboarding Service.
+      Consumers: Heating Control Service, Lighting Control Service, Gate Control Service, Video Surveillance Service.
+operations:
+  publishDeviceLifecycleEvent:
+    action: send
+    channel:
+      $ref: '#/channels/devices.events'
+    summary: Опубликовать событие жизненного цикла устройства
+    description: |
+      Сообщение публикуется Device Onboarding Service после успешной
+      регистрации, активации или отвязки устройства.
+    messages:
+      - $ref: '#/channels/devices.events/messages/consumeDeviceLifecycleEvent.message'
+  consumeDeviceLifecycleEvent:
+    action: receive
+    channel:
+      $ref: '#/channels/devices.events'
+    summary: Получить событие жизненного цикла устройства
+    description: |
+      Доменные сервисы читают события идемпотентно по `eventId`.
+      Сервис может обработать только события своего домена, используя
+      `targetService` или `deviceType`.
+    messages:
+      - $ref: '#/channels/devices.events/messages/consumeDeviceLifecycleEvent.message'
+components:
+  messages:
+    DeviceLifecycleEventMessage:
+      name: DeviceLifecycleEventMessage
+      title: Событие жизненного цикла устройства
+      summary: >
+        Событие о регистрации, активации или отвязке устройства в Device
+        Onboarding Service.
+      contentType: application/json
+      headers:
+        $ref: '#/components/schemas/MessageHeaders'
+      payload:
+        $ref: '#/components/schemas/DeviceLifecycleEventPayload'
+      examples:
+        - name: deviceActivated
+          summary: Устройство успешно активировано
+          headers:
+            messageId: msg-20260612-000101
+            correlationId: 24349dfc-1e84-4b8c-a17d-3149d1efbd31
+            producedAt: '2026-06-12T09:20:08Z'
+          payload:
+            eventId: evt-20260612-000101
+            eventType: DeviceActivated
+            installedDeviceId: 5b69f1b6-cc07-43d4-a361-1d2c0ea62085
+            onboardingRequestId: 24349dfc-1e84-4b8c-a17d-3149d1efbd31
+            houseId: 2d219f2a-559d-42ee-a7c0-7eb85d43be21
+            catalogDeviceId: 3b7917de-0d24-4b6a-8f7f-1e6905cf6721
+            deviceType: heating
+            targetService: Heating Control Service
+            serialNumber: WH100-2026-000123
+            externalDeviceId: partner-938424
+            displayName: Термореле в гостиной
+            roomName: Гостиная
+            occurredAt: '2026-06-12T09:20:08Z'
+  schemas:
+    MessageHeaders:
+      type: object
+      required:
+        - messageId
+        - producedAt
+      properties:
+        messageId:
+          type: string
+          description: Уникальный идентификатор сообщения в брокере.
+          example: msg-20260612-000101
+        correlationId:
+          type: string
+          format: uuid
+          nullable: true
+          description: >
+            Идентификатор заявки на подключение, если событие связано с
+            onboarding-процессом.
+        producedAt:
+          type: string
+          format: date-time
+          description: Время публикации сообщения producer-компонентом.
+    DeviceLifecycleEventPayload:
+      type: object
+      required:
+        - eventId
+        - eventType
+        - installedDeviceId
+        - houseId
+        - catalogDeviceId
+        - deviceType
+        - targetService
+        - serialNumber
+        - occurredAt
+      properties:
+        eventId:
+          type: string
+          description: Уникальный идентификатор события для идемпотентной обработки.
+          example: evt-20260612-000101
+        eventType:
+          $ref: '#/components/schemas/DeviceLifecycleEventType'
+        installedDeviceId:
+          type: string
+          format: uuid
+          description: Идентификатор установленного устройства в Device Onboarding Service.
+        onboardingRequestId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Идентификатор заявки на подключение, если событие создано по заявке.
+        houseId:
+          type: string
+          format: uuid
+          description: Дом, к которому привязано устройство.
+        catalogDeviceId:
+          type: string
+          format: uuid
+          description: Модель устройства в каталоге Device Onboarding Service.
+        deviceType:
+          $ref: '#/components/schemas/DeviceType'
+        targetService:
+          type: string
+          description: Доменный сервис, которому предназначено устройство.
+          example: Heating Control Service
+        serialNumber:
+          type: string
+          description: Серийный номер устройства.
+        externalDeviceId:
+          type: string
+          nullable: true
+          description: Идентификатор устройства у партнёра или адаптера.
+        displayName:
+          type: string
+          nullable: true
+          description: Пользовательское название устройства.
+        roomName:
+          type: string
+          nullable: true
+          description: Комната или зона, где установлено устройство.
+        occurredAt:
+          type: string
+          format: date-time
+          description: Время наступления события в Device Onboarding Service.
+    DeviceLifecycleEventType:
+      type: string
+      enum:
+        - DeviceRegistered
+        - DeviceActivated
+        - DeviceDetached
+    DeviceType:
+      type: string
+      enum:
+        - heating
+        - lighting
+        - gate
+        - video

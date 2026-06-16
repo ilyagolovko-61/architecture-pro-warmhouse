@@ -1,0 +1,138 @@
+@startuml
+title Code Diagram - heatingService.applicationService
+
+skinparam classAttributeIconSize 0
+skinparam linetype ortho
+
+package "heatingService/application" {
+    class HeatingApplicationService {
+        -repository: HeatingRepository
+        -validator: HeatingCommandValidator
+        -statePolicy: HeatingStateTransitionPolicy
+        +createCommand(deviceId, request, userId): HeatingCommand
+        +getDeviceState(deviceId): HeatingDeviceState
+        +applyDeviceEvent(event): void
+        +createCommandFromAutomation(actionRequest): HeatingCommand
+    }
+
+    class HeatingCommandValidator {
+        +validateDeviceIsActive(device): void
+        +validateRequestedMode(device, modeId): void
+        +validateTargetTemperature(device, value): void
+    }
+
+    class HeatingStateTransitionPolicy {
+        +buildCommand(request, device, userId): HeatingCommand
+        +buildCommandFromAutomation(actionRequest, device): HeatingCommand
+        +applyEvent(currentState, event): HeatingDeviceState
+        +resolveCommandStatus(event): HeatingCommandStatus
+    }
+
+    class CreateHeatingCommandRequest {
+        +commandType: HeatingCommandType
+        +targetPowerState: HeatingPowerState?
+        +targetTemperature: decimal?
+        +targetModeId: uuid?
+    }
+
+    class AutomationActionRequest {
+        +actionRequestId: uuid
+        +targetService: string
+        +targetDeviceId: uuid
+        +actionType: string
+        +payload: object
+    }
+}
+
+package "heatingService/domain" {
+    class HeatingDevice {
+        +id: uuid
+        +houseId: uuid
+        +externalDeviceId: uuid
+        +status: HeatingDeviceStatus
+        +supportsTargetTemperature: bool
+        +supportsModes: bool
+    }
+
+    class HeatingDeviceState {
+        +deviceId: uuid
+        +powerState: HeatingPowerState
+        +targetTemperature: decimal?
+        +currentTemperature: decimal?
+        +activeModeId: uuid?
+        +commandStatus: HeatingCommandStatus
+        +lastEventAt: datetime
+    }
+
+    class HeatingCommand {
+        +id: uuid
+        +deviceId: uuid
+        +commandType: HeatingCommandType
+        +targetPowerState: HeatingPowerState?
+        +targetTemperature: decimal?
+        +targetModeId: uuid?
+        +status: HeatingCommandStatus
+        +requestedByUserId: uuid?
+        +requestedAt: datetime
+    }
+
+    class HeatingEvent {
+        +id: uuid
+        +deviceId: uuid
+        +eventType: HeatingEventType
+        +powerState: HeatingPowerState
+        +currentTemperature: decimal?
+        +targetTemperature: decimal?
+        +activeModeId: uuid?
+        +sourceEventId: string
+        +occurredAt: datetime
+    }
+
+    enum HeatingCommandStatus {
+        accepted
+        published
+        completed
+        failed
+    }
+}
+
+package "heatingService/ports" {
+    interface HeatingRepository {
+        +findDevice(deviceId): HeatingDevice
+        +findDeviceState(deviceId): HeatingDeviceState
+        +findMode(deviceId, modeId): HeatingMode
+        +saveCommand(command): HeatingCommand
+        +saveEvent(event): void
+        +updateDeviceState(state): void
+        +updateCommandStatus(commandId, status): void
+    }
+}
+
+HeatingApplicationService --> HeatingRepository : reads/writes heating schema
+HeatingApplicationService --> HeatingCommandValidator : validates request
+HeatingApplicationService --> HeatingStateTransitionPolicy : builds commands and state
+
+HeatingApplicationService --> CreateHeatingCommandRequest : handles user command
+HeatingApplicationService --> AutomationActionRequest : handles scenario command
+HeatingApplicationService --> HeatingDevice : checks capabilities
+HeatingApplicationService --> HeatingDeviceState : returns and updates
+HeatingApplicationService --> HeatingCommand : creates
+HeatingApplicationService --> HeatingEvent : applies
+
+HeatingCommandValidator --> HeatingDevice : checks status/capabilities
+HeatingStateTransitionPolicy --> HeatingCommand : creates
+HeatingStateTransitionPolicy --> HeatingDeviceState : produces new state
+HeatingStateTransitionPolicy --> HeatingEvent : reads facts
+
+HeatingDevice "1" o-- "1" HeatingDeviceState
+HeatingDevice "1" o-- "0..*" HeatingCommand
+HeatingDevice "1" o-- "0..*" HeatingEvent
+
+note right of HeatingApplicationService
+  Component responsibility:
+  orchestration of use cases only.
+  It does not publish messages itself;
+  publishing is delegated to commandPublisherJob.
+end note
+
+@enduml

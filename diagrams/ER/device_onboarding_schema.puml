@@ -1,0 +1,116 @@
+@startuml
+title ER Diagram - device onboarding schema
+
+hide circle
+skinparam linetype ortho
+
+entity "vendors" as vendors {
+    * id : uuid <<PK>>
+    --
+    * name : varchar
+    support_url : varchar
+    integration_type : varchar
+    * is_active : boolean
+    * created_at : timestamp
+    * updated_at : timestamp
+}
+
+entity "device_types" as device_types {
+    * id : uuid <<PK>>
+    --
+    * code : varchar
+    * name : varchar
+    description : text
+    * target_service : varchar
+    * is_active : boolean
+}
+
+entity "device_capabilities" as device_capabilities {
+    * id : uuid <<PK>>
+    --
+    * code : varchar
+    * name : varchar
+    description : text
+    * is_active : boolean
+}
+
+entity "device_catalog" as device_catalog {
+    * id : uuid <<PK>>
+    --
+    * vendor_id : uuid <<FK>>
+    * device_type_id : uuid <<FK>>
+    * model : varchar
+    * display_name : varchar
+    description : text
+    * protocol : varchar
+    firmware_min_version : varchar
+    installation_requirements : text
+    * is_active : boolean
+    * created_at : timestamp
+    * updated_at : timestamp
+}
+
+entity "device_catalog_capabilities" as device_catalog_capabilities {
+    * catalog_device_id : uuid <<PK, FK>>
+    * capability_id : uuid <<PK, FK>>
+    --
+    config : jsonb
+}
+
+entity "installed_devices" as installed_devices {
+    * id : uuid <<PK>>
+    --
+    * catalog_device_id : uuid <<FK>>
+    * house_id : uuid
+    * serial_number : varchar
+    external_device_id : varchar
+    display_name : varchar
+    room_name : varchar
+    * target_service : varchar
+    * status : varchar
+    installed_at : timestamp
+    activated_at : timestamp
+    detached_at : timestamp
+    last_seen_at : timestamp
+    * created_at : timestamp
+    * updated_at : timestamp
+}
+
+entity "onboarding_requests" as onboarding_requests {
+    * id : uuid <<PK>>
+    --
+    * house_id : uuid
+    * catalog_device_id : uuid <<FK>>
+    installed_device_id : uuid <<FK>>
+    * serial_number : varchar
+    pairing_code_hash : varchar
+    requested_by_user_id : uuid
+    * status : varchar
+    failure_reason : text
+    * requested_at : timestamp
+    completed_at : timestamp
+    updated_at : timestamp
+}
+
+entity "onboarding_steps" as onboarding_steps {
+    * id : uuid <<PK>>
+    --
+    * onboarding_request_id : uuid <<FK>>
+    * step_type : varchar
+    * status : varchar
+    payload : jsonb
+    error_message : text
+    * created_at : timestamp
+    completed_at : timestamp
+}
+
+vendors ||--o{ device_catalog : "produces"
+device_types ||--o{ device_catalog : "classifies"
+device_catalog ||--o{ device_catalog_capabilities : "has"
+device_capabilities ||--o{ device_catalog_capabilities : "describes"
+device_catalog ||--o{ installed_devices : "installed as"
+device_catalog ||--o{ onboarding_requests : "selected for onboarding"
+installed_devices ||--o{ onboarding_requests : "created by request"
+onboarding_requests ||--o{ onboarding_steps : "contains"
+
+@enduml

@@ -1,0 +1,93 @@
+@startuml
+title Code Diagram - heatingService.commandPublisherJob
+
+skinparam classAttributeIconSize 0
+skinparam linetype ortho
+
+package "heatingService/application/jobs" {
+    class HeatingCommandPublisherJob {
+        -repository: HeatingCommandOutboxRepository
+        -producer: HeatingCommandProducer
+        -mapper: HeatingCommandMessageMapper
+        -batchSize: int
+        +runOnce(): void
+        +publishPendingCommands(): void
+    }
+
+    class HeatingCommandMessageMapper {
+        +toMessage(command): HeatingCommandMessage
+    }
+}
+
+package "heatingService/domain" {
+    class HeatingCommand {
+        +id: uuid
+        +deviceId: uuid
+        +commandType: HeatingCommandType
+        +targetPowerState: HeatingPowerState?
+        +targetTemperature: decimal?
+        +targetModeId: uuid?
+        +status: HeatingCommandStatus
+        +requestedAt: datetime
+        +publishedAt: datetime?
+    }
+
+    enum HeatingCommandStatus {
+        accepted
+        published
+        completed
+        failed
+    }
+}
+
+package "heatingService/messaging" {
+    class HeatingCommandMessage {
+        +messageId: uuid
+        +commandId: uuid
+        +deviceId: uuid
+        +commandType: string
+        +targetPowerState: string?
+        +targetTemperature: decimal?
+        +targetModeId: uuid?
+        +createdAt: datetime
+        +publishedAt: datetime
+    }
+
+    interface HeatingCommandProducer {
+        +publish(message): void
+    }
+}
+
+package "heatingService/ports" {
+    interface HeatingCommandOutboxRepository {
+        +findAcceptedCommandsForPublish(limit): List<HeatingCommand>
+        +markPublished(commandId, publishedAt): void
+        +markPublishFailed(commandId, reason): void
+    }
+}
+
+HeatingCommandPublisherJob --> HeatingCommandOutboxRepository : loads accepted commands
+HeatingCommandPublisherJob --> HeatingCommandMessageMapper : maps command to topic message
+HeatingCommandPublisherJob --> HeatingCommandProducer : publishes to heating.commands
+HeatingCommandPublisherJob --> HeatingCommand : changes publication status
+
+HeatingCommandMessageMapper --> HeatingCommand : reads command fields
+HeatingCommandMessageMapper --> HeatingCommandMessage : creates
+HeatingCommandProducer --> HeatingCommandMessage : sends
+
+HeatingCommand "1" --> "0..1" HeatingCommandMessage : becomes
+
+note right of HeatingCommandPublisherJob
+  Component responsibility:
+  reliable asynchronous publication of
+  previously accepted commands.
+  It does not validate business rules.
+end note
+
+note bottom of HeatingCommandOutboxRepository
+  Reads commands with status accepted
+  from heating_commands and marks them
+  published only after successful send.
+end note
+
+@enduml

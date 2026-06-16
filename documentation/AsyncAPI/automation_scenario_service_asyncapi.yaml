@@ -1,0 +1,274 @@
+asyncapi: 3.1.0
+info:
+  title: Automation Scenario Service AsyncAPI
+  version: 1.0.0
+  description: >
+    Асинхронные контракты Automation Scenario Service с доменными сервисами.
+
+
+    Automation Scenario Service читает фактические события доменных сервисов из
+    топиков `heating.events`, `lighting.events`, `gate.events` и `video.events`,
+    проверяет условия включённых сценариев и публикует запросы на действия в
+    `automation.action-requests`.
+
+
+    Доменные сервисы читают только адресованные им сообщения по `targetService`,
+    создают у себя доменные команды и дальше публикуют команды устройствам в
+    собственные топики `*.commands`.
+defaultContentType: application/json
+servers:
+  messageBroker:
+    host: 'broker.warmhouse.example.com:9092'
+    protocol: kafka
+    description: Брокер сообщений To-Be экосистемы умного дома.
+  localBroker:
+    host: 'localhost:9092'
+    protocol: kafka
+    description: Локальный брокер для разработки.
+channels:
+  heating.events:
+    address: heating.events
+    messages:
+      consumeDomainEvent.message:
+        $ref: '#/components/messages/DomainEventMessage'
+    description: |
+      Фактические события отопления.
+      Producer: Heating Control Service.
+      Consumer: Automation Scenario Service.
+  lighting.events:
+    address: lighting.events
+    messages:
+      consumeDomainEvent.message:
+        $ref: '#/components/messages/DomainEventMessage'
+    description: |
+      Фактические события освещения.
+      Producer: Lighting Control Service.
+      Consumer: Automation Scenario Service.
+  gate.events:
+    address: gate.events
+    messages:
+      consumeDomainEvent.message:
+        $ref: '#/components/messages/DomainEventMessage'
+    description: |
+      Фактические события ворот.
+      Producer: Gate Control Service.
+      Consumer: Automation Scenario Service.
+  video.events:
+    address: video.events
+    messages:
+      consumeDomainEvent.message:
+        $ref: '#/components/messages/DomainEventMessage'
+    description: |
+      Фактические события видеонаблюдения.
+      Producer: Video Surveillance Service.
+      Consumer: Automation Scenario Service.
+  automation.action-requests:
+    address: automation.action-requests
+    messages:
+      publishAutomationActionRequest.message:
+        $ref: '#/components/messages/AutomationActionRequestMessage'
+    description: |
+      Запросы на выполнение доменных действий.
+      Producer: Automation Scenario Service.
+      Consumers: Heating Control Service, Lighting Control Service, Gate Control Service, Video Surveillance Service.
+operations:
+  consumeHeatingEvent:
+    action: receive
+    channel:
+      $ref: '#/channels/heating.events'
+    summary: Получить событие отопления для проверки сценариев
+    messages:
+      - $ref: '#/channels/heating.events/messages/consumeDomainEvent.message'
+  consumeLightingEvent:
+    action: receive
+    channel:
+      $ref: '#/channels/lighting.events'
+    summary: Получить событие освещения для проверки сценариев
+    messages:
+      - $ref: '#/channels/lighting.events/messages/consumeDomainEvent.message'
+  consumeGateEvent:
+    action: receive
+    channel:
+      $ref: '#/channels/gate.events'
+    summary: Получить событие ворот для проверки сценариев
+    messages:
+      - $ref: '#/channels/gate.events/messages/consumeDomainEvent.message'
+  consumeVideoEvent:
+    action: receive
+    channel:
+      $ref: '#/channels/video.events'
+    summary: Получить событие видеонаблюдения для проверки сценариев
+    messages:
+      - $ref: '#/channels/video.events/messages/consumeDomainEvent.message'
+  publishAutomationActionRequest:
+    action: send
+    channel:
+      $ref: '#/channels/automation.action-requests'
+    summary: Опубликовать запрос на выполнение действия сценария
+    description: |
+      Сообщение публикуется после успешной проверки условий сценария.
+      Доменные сервисы должны обрабатывать `actionRequestId` идемпотентно.
+    messages:
+      - $ref: '#/channels/automation.action-requests/messages/publishAutomationActionRequest.message'
+components:
+  messages:
+    DomainEventMessage:
+      name: DomainEventMessage
+      title: Фактическое событие доменного сервиса
+      summary: Событие изменения состояния устройства, которое может запустить сценарий.
+      contentType: application/json
+      headers:
+        $ref: '#/components/schemas/MessageHeaders'
+      payload:
+        $ref: '#/components/schemas/DomainEventPayload'
+      examples:
+        - name: heatingTemperatureChanged
+          summary: Температура изменилась
+          headers:
+            messageId: msg-20260612-000201
+            correlationId: null
+            producedAt: '2026-06-12T09:31:05Z'
+          payload:
+            sourceEventId: evt-20260612-000021
+            sourceService: Heating Control Service
+            eventType: temperature_changed
+            houseId: 2d219f2a-559d-42ee-a7c0-7eb85d43be21
+            installedDeviceId: 88395e50-3b53-4d2e-9753-b6f43cb1a879
+            payload:
+              currentTemperature: 17.4
+              targetTemperature: 22
+              powerState: 'off'
+            occurredAt: '2026-06-12T09:31:04Z'
+    AutomationActionRequestMessage:
+      name: AutomationActionRequestMessage
+      title: Запрос на выполнение действия сценария
+      summary: Запрос доменному сервису создать команду или выполнить действие.
+      contentType: application/json
+      headers:
+        $ref: '#/components/schemas/MessageHeaders'
+      payload:
+        $ref: '#/components/schemas/AutomationActionRequestPayload'
+      examples:
+        - name: turnHeatingOn
+          summary: Включить отопление по сценарию
+          headers:
+            messageId: msg-20260612-000202
+            correlationId: f78fb444-379c-4d5a-a1d1-d7e6f1125dac
+            producedAt: '2026-06-12T09:31:06Z'
+          payload:
+            actionRequestId: 6ca710e6-bf26-4c66-84ab-6321c3d050bd
+            scenarioId: f78fb444-379c-4d5a-a1d1-d7e6f1125dac
+            executionId: 7f68ea47-9376-4661-a9ed-5a95cab6609a
+            actionId: 0203a2d9-e4dc-4ad7-a34a-3b47612d6716
+            targetService: Heating Control Service
+            installedDeviceId: 88395e50-3b53-4d2e-9753-b6f43cb1a879
+            actionType: set_power
+            payload:
+              targetPowerState: 'on'
+            requestedAt: '2026-06-12T09:31:06Z'
+  schemas:
+    MessageHeaders:
+      type: object
+      required:
+        - messageId
+        - producedAt
+      properties:
+        messageId:
+          type: string
+          description: Уникальный идентификатор сообщения в брокере.
+        correlationId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Идентификатор сценария или команды для сквозной трассировки.
+        producedAt:
+          type: string
+          format: date-time
+          description: Время публикации сообщения producer-компонентом.
+    DomainEventPayload:
+      type: object
+      required:
+        - sourceEventId
+        - sourceService
+        - eventType
+        - houseId
+        - payload
+        - occurredAt
+      properties:
+        sourceEventId:
+          type: string
+          description: Уникальный идентификатор исходного события для идемпотентной обработки.
+        sourceService:
+          type: string
+          description: Доменный сервис, который опубликовал событие.
+          example: Heating Control Service
+        eventType:
+          type: string
+          description: Тип доменного события.
+          example: temperature_changed
+        houseId:
+          type: string
+          format: uuid
+          description: Дом, к которому относится событие.
+        installedDeviceId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Устройство, к которому относится событие.
+        payload:
+          type: object
+          additionalProperties: true
+          description: Доменные данные события.
+        occurredAt:
+          type: string
+          format: date-time
+          description: Время наступления события в доменном сервисе.
+    AutomationActionRequestPayload:
+      type: object
+      required:
+        - actionRequestId
+        - scenarioId
+        - executionId
+        - actionId
+        - targetService
+        - installedDeviceId
+        - actionType
+        - payload
+        - requestedAt
+      properties:
+        actionRequestId:
+          type: string
+          format: uuid
+          description: Идентификатор запроса на действие для идемпотентной обработки.
+        scenarioId:
+          type: string
+          format: uuid
+          description: Сценарий, который сформировал действие.
+        executionId:
+          type: string
+          format: uuid
+          description: Запуск сценария.
+        actionId:
+          type: string
+          format: uuid
+          description: Действие внутри сценария.
+        targetService:
+          type: string
+          description: Доменный сервис, которому адресовано действие.
+          example: Heating Control Service
+        installedDeviceId:
+          type: string
+          format: uuid
+          description: Целевое установленное устройство.
+        actionType:
+          type: string
+          description: Тип действия в терминах целевого доменного сервиса.
+          example: set_power
+        payload:
+          type: object
+          additionalProperties: true
+          description: Параметры действия.
+        requestedAt:
+          type: string
+          format: date-time
+          description: Время формирования запроса на действие.

@@ -8,6 +8,7 @@ Container_Ext(partnerDeviceAdapter, "Partner Device Adapter", "Microservice", "�
 
 ContainerQueue(heatingCommandsTopic, "heating.commands", "Message Topic", "Команды для отопительных устройств")
 ContainerQueue(heatingEventsTopic, "heating.events", "Message Topic", "Фактические события от отопительных устройств")
+ContainerQueue(actionRequestsTopic, "automation.action-requests", "Message Topic", "Запросы сценариев автоматизации на выполнение действий")
 
 ContainerDb(heatingSchema, "schema heating", "PostgreSQL schema", "Отопительные устройства, режимы, команды, текущее состояние, история событий")
 
@@ -21,6 +22,8 @@ Container_Boundary(heatingService, "Heating Control Service") {
     Component(commandPublisherJob, "Heating Command Publisher Job", "Background Job", "Периодически читает принятые команды из schema heating, помечает их опубликованными и отправляет в heating.commands")
 
     Component(eventsQueueAdapter, "Heating Events Queue Adapter", "Message Consumer", "Слушает heating.events, сохраняет фактические события, обновляет текущее состояние и статусы команд в schema heating")
+
+    Component(automationActionQueueAdapter, "Automation Action Queue Adapter", "Message Consumer", "Слушает automation.action-requests и создаёт команды отопления для адресованных Heating Control Service действий")
 }
 
 Rel(apiGateway, apiController, "Вызывает API отопления", "HTTP/JSON")
@@ -37,5 +40,8 @@ Rel(heatingCommandsTopic, partnerDeviceAdapter, "Передаёт команды
 Rel(partnerDeviceAdapter, heatingEventsTopic, "Публикует фактические события устройств", "HeatingOn, HeatingOff")
 Rel(heatingEventsTopic, eventsQueueAdapter, "Передаёт события отопительных устройств")
 Rel(eventsQueueAdapter, heatingSchema, "Сохраняет события, обновляет состояние и статусы команд", "SQL")
+
+Rel(actionRequestsTopic, automationActionQueueAdapter, "Передаёт запросы сценариев на действия отопления")
+Rel(automationActionQueueAdapter, heatingSchema, "Создаёт команды отопления и сохраняет связь с actionRequestId", "SQL")
 
 @enduml

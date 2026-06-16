@@ -8,6 +8,7 @@ Container_Ext(partnerDeviceAdapter, "Partner Device Adapter", "Microservice", "�
 
 ContainerQueue(lightingCommandsTopic, "lighting.commands", "Message Topic", "Команды для световых устройств")
 ContainerQueue(lightingEventsTopic, "lighting.events", "Message Topic", "Фактические события от световых устройств")
+ContainerQueue(actionRequestsTopic, "automation.action-requests", "Message Topic", "Запросы сценариев автоматизации на выполнение действий")
 
 ContainerDb(lightingSchema, "schema lighting", "PostgreSQL schema", "Световые устройства, команды, текущее состояние, история изменений")
 
@@ -21,6 +22,8 @@ Container_Boundary(lightService, "Lighting Control Service") {
     Component(commandPublisherJob, "Lighting Command Publisher Job", "Background Job", "Периодически читает принятые команды из schema lighting, помечает их опубликованными и отправляет в lighting.commands")
 
     Component(eventsQueueAdapter, "Lighting Events Queue Adapter", "Message Consumer", "Слушает lighting.events, сохраняет фактические события, обновляет текущее состояние и статусы команд в schema lighting")
+
+    Component(automationActionQueueAdapter, "Automation Action Queue Adapter", "Message Consumer", "Слушает automation.action-requests и создаёт команды освещения для адресованных Lighting Control Service действий")
 }
 
 Rel(apiGateway, apiController, "Вызывает API освещения", "HTTP/JSON")
@@ -37,5 +40,8 @@ Rel(lightingCommandsTopic, partnerDeviceAdapter, "Передаёт команд�
 Rel(partnerDeviceAdapter, lightingEventsTopic, "Публикует фактические события устройств", "LightOn, LightOff, BrightnessChanged")
 Rel(lightingEventsTopic, eventsQueueAdapter, "Передаёт события световых устройств")
 Rel(eventsQueueAdapter, lightingSchema, "Сохраняет события, обновляет состояние и статусы команд", "SQL")
+
+Rel(actionRequestsTopic, automationActionQueueAdapter, "Передаёт запросы сценариев на действия освещения")
+Rel(automationActionQueueAdapter, lightingSchema, "Создаёт команды освещения и сохраняет связь с actionRequestId", "SQL")
 
 @enduml
