@@ -1,0 +1,47 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Component.puml
+
+title Component Diagram — Lighting Control Service
+
+Container_Ext(apiGateway, "API Gateway", "Container", "Единая точка входа для frontend и внешних клиентов")
+Container_Ext(partnerDeviceAdapter, "Partner Device Adapter", "Microservice", "Преобразует команды из топиков в протоколы устройств и публикует события устройств")
+
+ContainerQueue(lightingCommandsTopic, "lighting.commands", "Message Topic", "Команды для световых устройств")
+ContainerQueue(lightingEventsTopic, "lighting.events", "Message Topic", "Фактические события от световых устройств")
+ContainerQueue(actionRequestsTopic, "automation.action-requests", "Message Topic", "Запросы сценариев автоматизации на выполнение действий")
+
+ContainerDb(lightingSchema, "schema lighting", "PostgreSQL schema", "Световые устройства, команды, текущее состояние, история изменений")
+
+Container_Boundary(lightService, "Lighting Control Service") {
+    Component(apiController, "Lighting API Controller", "REST Controller", "Принимает HTTP-запросы на управление светом и получение состояния")
+
+    Component(applicationService, "Lighting Application Service", "Application Component", "Выполняет use cases: включить/выключить свет, изменить яркость, получить состояние")
+
+    Component(repository, "Lighting Repository", "Repository", "Читает и пишет данные освещения в schema lighting")
+
+    Component(commandPublisherJob, "Lighting Command Publisher Job", "Background Job", "Периодически читает принятые команды из schema lighting, помечает их опубликованными и отправляет в lighting.commands")
+
+    Component(eventsQueueAdapter, "Lighting Events Queue Adapter", "Message Consumer", "Слушает lighting.events, сохраняет фактические события, обновляет текущее состояние и статусы команд в schema lighting")
+
+    Component(automationActionQueueAdapter, "Automation Action Queue Adapter", "Message Consumer", "Слушает automation.action-requests и создаёт команды освещения для адресованных Lighting Control Service действий")
+}
+
+Rel(apiGateway, apiController, "Вызывает API освещения", "HTTP/JSON")
+
+Rel(apiController, applicationService, "Передаёт команды и запросы пользователя")
+Rel(applicationService, repository, "Читает/сохраняет состояние, команды и историю изменений")
+Rel(repository, lightingSchema, "SQL")
+
+Rel(commandPublisherJob, lightingSchema, "Читает принятые команды и обновляет статус публикации", "SQL")
+Rel(commandPublisherJob, lightingCommandsTopic, "Публикует команды", "LightOn, LightOff, BrightnessChanged")
+
+Rel(lightingCommandsTopic, partnerDeviceAdapter, "Передаёт команды устройствам")
+
+Rel(partnerDeviceAdapter, lightingEventsTopic, "Публикует фактические события устройств", "LightOn, LightOff, BrightnessChanged")
+Rel(lightingEventsTopic, eventsQueueAdapter, "Передаёт события световых устройств")
+Rel(eventsQueueAdapter, lightingSchema, "Сохраняет события, обновляет состояние и статусы команд", "SQL")
+
+Rel(actionRequestsTopic, automationActionQueueAdapter, "Передаёт запросы сценариев на действия освещения")
+Rel(automationActionQueueAdapter, lightingSchema, "Создаёт команды освещения и сохраняет связь с actionRequestId", "SQL")
+
+@enduml

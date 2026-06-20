@@ -1,0 +1,53 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Component.puml
+
+title Component Diagram — Video Surveillance Service
+
+Container_Ext(apiGateway, "API Gateway", "Container", "Единая точка входа для frontend и внешних клиентов")
+Container_Ext(partnerDeviceAdapter, "Partner Device Adapter", "Microservice", "Преобразует команды из топиков в протоколы устройств и публикует события устройств")
+Container_Ext(videoStorage, "Video Storage", "Object Storage / File Storage", "Хранит видеозаписи и снимки камер")
+
+ContainerQueue(videoCommandsTopic, "video.commands", "Message Topic", "Команды для камер видеонаблюдения")
+ContainerQueue(videoEventsTopic, "video.events", "Message Topic", "Фактические события от камер видеонаблюдения")
+ContainerQueue(actionRequestsTopic, "automation.action-requests", "Message Topic", "Запросы сценариев автоматизации на выполнение действий")
+
+ContainerDb(videoSchema, "schema video", "PostgreSQL schema", "Камеры, команды, текущее состояние, история событий, метаданные записей и снимков")
+
+Container_Boundary(videoService, "Video Surveillance Service") {
+    Component(apiController, "Video API Controller", "REST Controller", "Принимает HTTP-запросы на управление камерами, получение состояния, записей и снимков")
+
+    Component(applicationService, "Video Application Service", "Application Component", "Выполняет use cases: начать/остановить просмотр, запись, создать снимок, включить режим приватности")
+
+    Component(repository, "Video Repository", "Repository", "Читает и пишет данные видеонаблюдения в schema video")
+
+    Component(mediaMetadataService, "Media Metadata Service", "Application Component", "Управляет метаданными видеозаписей и снимков через Video Repository, формирует временные ссылки на объекты в Video Storage")
+
+    Component(commandPublisherJob, "Video Command Publisher Job", "Background Job", "Периодически читает принятые команды из schema video, помечает их опубликованными и отправляет в video.commands")
+
+    Component(eventsQueueAdapter, "Video Events Queue Adapter", "Message Consumer", "Слушает video.events, сохраняет фактические события, обновляет текущее состояние, статусы команд и метаданные медиа в schema video")
+
+    Component(automationActionQueueAdapter, "Automation Action Queue Adapter", "Message Consumer", "Слушает automation.action-requests и создаёт команды видеонаблюдения для адресованных Video Surveillance Service действий")
+}
+
+Rel(apiGateway, apiController, "Вызывает API видеонаблюдения", "HTTP/JSON")
+
+Rel(apiController, applicationService, "Передаёт команды и запросы пользователя")
+Rel(applicationService, repository, "Читает/сохраняет состояние и команды")
+Rel(applicationService, mediaMetadataService, "Запрашивает записи, снимки и ссылки на просмотр")
+Rel(mediaMetadataService, repository, "Читает/сохраняет метаданные медиа")
+Rel(repository, videoSchema, "SQL")
+Rel(mediaMetadataService, videoStorage, "Получает ссылки на видео/кадры", "S3 API / File API")
+
+Rel(commandPublisherJob, videoSchema, "Читает принятые команды и обновляет статус публикации", "SQL")
+Rel(commandPublisherJob, videoCommandsTopic, "Публикует команды", "StartStream, StopStream, StartRecording, TakeSnapshot")
+
+Rel(videoCommandsTopic, partnerDeviceAdapter, "Передаёт команды устройствам")
+
+Rel(partnerDeviceAdapter, videoEventsTopic, "Публикует фактические события устройств", "StreamStarted, RecordingStarted, SnapshotCreated")
+Rel(videoEventsTopic, eventsQueueAdapter, "Передаёт события камер")
+Rel(eventsQueueAdapter, videoSchema, "Сохраняет события, обновляет состояние, статусы команд и метаданные медиа", "SQL")
+
+Rel(actionRequestsTopic, automationActionQueueAdapter, "Передаёт запросы сценариев на действия видеонаблюдения")
+Rel(automationActionQueueAdapter, videoSchema, "Создаёт команды видеонаблюдения и сохраняет связь с actionRequestId", "SQL")
+
+@enduml

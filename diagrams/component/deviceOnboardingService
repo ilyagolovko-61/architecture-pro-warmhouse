@@ -1,0 +1,43 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Component.puml
+
+title Component Diagram - Device Onboarding Service
+
+Container_Ext(apiGateway, "API Gateway", "Container", "Единая точка входа для frontend и внешних клиентов")
+Container_Ext(accessService, "User & Access Service", "Microservice", "Проверяет пользователя, дома и права доступа")
+Container_Ext(partnerDeviceAdapter, "Partner Device Adapter", "Microservice", "Проверяет совместимость и выполняет техническую регистрацию устройств партнёров")
+
+ContainerQueue(deviceEventsTopic, "devices.events", "Message Topic", "События жизненного цикла подключённых устройств")
+
+ContainerDb(devicesSchema, "schema devices", "PostgreSQL schema", "Каталог устройств, заявки подключения, установленные устройства")
+
+Container_Boundary(deviceService, "Device Onboarding Service") {
+    Component(apiController, "Device Onboarding API Controller", "REST Controller", "Принимает HTTP-запросы на просмотр каталога, проверку совместимости и подключение устройств")
+
+    Component(catalogService, "Device Catalog Service", "Application Component", "Возвращает поддерживаемые модели, типы устройств и возможности")
+
+    Component(onboardingService, "Device Onboarding Application Service", "Application Component", "Проверяет возможность подключения, ведёт заявку и создаёт установленное устройство")
+
+    Component(repository, "Devices Repository", "Repository", "Читает и пишет каталог, заявки, шаги подключения и установленные устройства в schema devices")
+
+    Component(eventPublisher, "Device Lifecycle Event Publisher", "Message Producer", "Публикует события о зарегистрированных, активированных и отвязанных устройствах")
+}
+
+Rel(apiGateway, apiController, "Вызывает API подключения устройств", "HTTP/JSON")
+
+Rel(apiController, catalogService, "Запрашивает каталог")
+Rel(apiController, onboardingService, "Передаёт проверки совместимости, заявки на подключение и запросы статуса")
+
+Rel(catalogService, repository, "Читает модели, типы и возможности")
+Rel(onboardingService, repository, "Сохраняет заявку и шаги подключения")
+Rel(onboardingService, repository, "Читает каталог, проверяет существующие устройства и сохраняет installed_devices")
+
+Rel(repository, devicesSchema, "SQL")
+
+Rel(onboardingService, accessService, "Проверяет доступ пользователя к дому", "HTTP/JSON")
+Rel(onboardingService, partnerDeviceAdapter, "Проверяет серийный номер и техническую совместимость", "HTTP/JSON")
+
+Rel(onboardingService, eventPublisher, "Передаёт доменные события жизненного цикла")
+Rel(eventPublisher, deviceEventsTopic, "Публикует события", "DeviceRegistered, DeviceActivated, DeviceDetached")
+
+@enduml

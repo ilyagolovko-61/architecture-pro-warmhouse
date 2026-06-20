@@ -1,0 +1,630 @@
+openapi: 3.0.3
+info:
+  title: Automation Scenario Service API
+  version: 1.0.0
+  description: |
+    REST API сервиса пользовательских сценариев автоматизации.
+
+    Сервис хранит сценарии, условия и действия, позволяет включать,
+    отключать и запускать сценарии вручную. Автоматические запуски происходят
+    асинхронно по событиям доменных сервисов или по расписанию.
+servers:
+  - url: https://api.warmhouse.example.com
+    description: API Gateway
+  - url: http://localhost:8080
+    description: Local development
+tags:
+  - name: Automation scenarios
+    description: Управление сценариями автоматизации.
+  - name: Automation executions
+    description: Просмотр и запуск выполнений сценариев.
+security:
+  - bearerAuth: []
+paths:
+  /houses/{houseId}/automation/scenarios:
+    get:
+      tags:
+        - Automation scenarios
+      summary: Получить сценарии дома
+      operationId: listAutomationScenarios
+      parameters:
+        - $ref: '#/components/parameters/HouseIdPath'
+        - name: enabled
+          in: query
+          required: false
+          description: Фильтр по включённым или отключённым сценариям.
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: Список сценариев.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AutomationScenario'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags:
+        - Automation scenarios
+      summary: Создать сценарий автоматизации
+      operationId: createAutomationScenario
+      parameters:
+        - $ref: '#/components/parameters/HouseIdPath'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAutomationScenarioRequest'
+            examples:
+              heatingByTemperature:
+                value:
+                  name: Включить отопление при холоде
+                  description: Если температура ниже 18, включить отопление.
+                  trigger:
+                    type: event
+                    eventSource: Heating Control Service
+                    eventType: temperature_changed
+                  conditions:
+                    - sourceService: Heating Control Service
+                      installedDeviceId: 88395e50-3b53-4d2e-9753-b6f43cb1a879
+                      metric: currentTemperature
+                      operator: lt
+                      expectedValue: 18
+                  actions:
+                    - targetService: Heating Control Service
+                      installedDeviceId: 88395e50-3b53-4d2e-9753-b6f43cb1a879
+                      actionType: set_power
+                      payload:
+                        targetPowerState: 'on'
+                      continueOnFailure: false
+                  enabled: true
+      responses:
+        '201':
+          description: Сценарий создан.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationScenario'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /automation/scenarios/{scenarioId}:
+    get:
+      tags:
+        - Automation scenarios
+      summary: Получить сценарий
+      operationId: getAutomationScenario
+      parameters:
+        - $ref: '#/components/parameters/ScenarioId'
+      responses:
+        '200':
+          description: Сценарий найден.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationScenario'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags:
+        - Automation scenarios
+      summary: Обновить сценарий
+      operationId: updateAutomationScenario
+      parameters:
+        - $ref: '#/components/parameters/ScenarioId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateAutomationScenarioRequest'
+      responses:
+        '200':
+          description: Сценарий обновлён.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationScenario'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags:
+        - Automation scenarios
+      summary: Удалить сценарий
+      operationId: deleteAutomationScenario
+      parameters:
+        - $ref: '#/components/parameters/ScenarioId'
+      responses:
+        '204':
+          description: Сценарий удалён.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /automation/scenarios/{scenarioId}/enabled:
+    patch:
+      tags:
+        - Automation scenarios
+      summary: Включить или отключить сценарий
+      operationId: setAutomationScenarioEnabled
+      parameters:
+        - $ref: '#/components/parameters/ScenarioId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - enabled
+              properties:
+                enabled:
+                  type: boolean
+      responses:
+        '200':
+          description: Статус сценария изменён.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationScenario'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /automation/scenarios/{scenarioId}/run:
+    post:
+      tags:
+        - Automation executions
+      summary: Запустить сценарий вручную
+      operationId: runAutomationScenario
+      parameters:
+        - $ref: '#/components/parameters/ScenarioId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: Запуск сценария принят.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationExecution'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /houses/{houseId}/automation/executions:
+    get:
+      tags:
+        - Automation executions
+      summary: Получить историю запусков сценариев дома
+      operationId: listAutomationExecutions
+      parameters:
+        - $ref: '#/components/parameters/HouseIdPath'
+        - name: scenarioId
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: '#/components/schemas/ExecutionStatus'
+      responses:
+        '200':
+          description: История запусков.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AutomationExecution'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /automation/executions/{executionId}:
+    get:
+      tags:
+        - Automation executions
+      summary: Получить детали запуска сценария
+      operationId: getAutomationExecution
+      parameters:
+        - name: executionId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Запуск найден.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AutomationExecutionDetails'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    HouseIdPath:
+      name: houseId
+      in: path
+      required: true
+      description: Идентификатор дома.
+      schema:
+        type: string
+        format: uuid
+    ScenarioId:
+      name: scenarioId
+      in: path
+      required: true
+      description: Идентификатор сценария.
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Ключ идемпотентности для повторной отправки запроса.
+      schema:
+        type: string
+        maxLength: 128
+  schemas:
+    CreateAutomationScenarioRequest:
+      type: object
+      required:
+        - name
+        - trigger
+        - actions
+      properties:
+        name:
+          type: string
+          maxLength: 255
+        description:
+          type: string
+          nullable: true
+        trigger:
+          $ref: '#/components/schemas/AutomationTrigger'
+        conditions:
+          type: array
+          items:
+            $ref: '#/components/schemas/AutomationConditionInput'
+        actions:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/AutomationActionInput'
+        enabled:
+          type: boolean
+          default: true
+    UpdateAutomationScenarioRequest:
+      allOf:
+        - $ref: '#/components/schemas/CreateAutomationScenarioRequest'
+    AutomationScenario:
+      type: object
+      required:
+        - id
+        - houseId
+        - name
+        - trigger
+        - conditions
+        - actions
+        - enabled
+        - createdByUserId
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        houseId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+          nullable: true
+        trigger:
+          $ref: '#/components/schemas/AutomationTrigger'
+        conditions:
+          type: array
+          items:
+            $ref: '#/components/schemas/AutomationCondition'
+        actions:
+          type: array
+          items:
+            $ref: '#/components/schemas/AutomationAction'
+        enabled:
+          type: boolean
+        createdByUserId:
+          type: string
+          format: uuid
+        lastTriggeredAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    AutomationTrigger:
+      type: object
+      required:
+        - type
+      properties:
+        type:
+          type: string
+          enum:
+            - event
+            - schedule
+            - manual
+        eventSource:
+          type: string
+          nullable: true
+          example: Heating Control Service
+        eventType:
+          type: string
+          nullable: true
+          example: temperature_changed
+        scheduleCron:
+          type: string
+          nullable: true
+          example: '0 7 * * *'
+    AutomationConditionInput:
+      type: object
+      required:
+        - sourceService
+        - metric
+        - operator
+        - expectedValue
+      properties:
+        sourceService:
+          type: string
+        installedDeviceId:
+          type: string
+          format: uuid
+          nullable: true
+        metric:
+          type: string
+        operator:
+          $ref: '#/components/schemas/ConditionOperator'
+        expectedValue:
+          nullable: true
+          oneOf:
+            - type: string
+            - type: number
+            - type: boolean
+            - type: object
+              additionalProperties: true
+            - type: array
+              items: {}
+    AutomationCondition:
+      allOf:
+        - $ref: '#/components/schemas/AutomationConditionInput'
+        - type: object
+          required:
+            - id
+            - order
+          properties:
+            id:
+              type: string
+              format: uuid
+            order:
+              type: integer
+    AutomationActionInput:
+      type: object
+      required:
+        - targetService
+        - installedDeviceId
+        - actionType
+        - payload
+      properties:
+        targetService:
+          type: string
+          example: Heating Control Service
+        installedDeviceId:
+          type: string
+          format: uuid
+        actionType:
+          type: string
+          example: set_power
+        payload:
+          type: object
+          additionalProperties: true
+        continueOnFailure:
+          type: boolean
+          default: false
+    AutomationAction:
+      allOf:
+        - $ref: '#/components/schemas/AutomationActionInput'
+        - type: object
+          required:
+            - id
+            - order
+          properties:
+            id:
+              type: string
+              format: uuid
+            order:
+              type: integer
+    AutomationExecution:
+      type: object
+      required:
+        - id
+        - scenarioId
+        - triggerType
+        - status
+        - startedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        scenarioId:
+          type: string
+          format: uuid
+        triggerType:
+          type: string
+          enum:
+            - event
+            - schedule
+            - manual
+        status:
+          $ref: '#/components/schemas/ExecutionStatus'
+        failureReason:
+          type: string
+          nullable: true
+        startedAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: string
+          format: date-time
+          nullable: true
+    AutomationExecutionDetails:
+      allOf:
+        - $ref: '#/components/schemas/AutomationExecution'
+        - type: object
+          required:
+            - actions
+          properties:
+            actions:
+              type: array
+              items:
+                $ref: '#/components/schemas/AutomationActionExecution'
+    AutomationActionExecution:
+      type: object
+      required:
+        - id
+        - actionId
+        - status
+        - startedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        actionId:
+          type: string
+          format: uuid
+        commandRequestId:
+          type: string
+          format: uuid
+          nullable: true
+        status:
+          $ref: '#/components/schemas/ExecutionStatus'
+        failureReason:
+          type: string
+          nullable: true
+        startedAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: string
+          format: date-time
+          nullable: true
+    ConditionOperator:
+      type: string
+      enum:
+        - eq
+        - ne
+        - gt
+        - gte
+        - lt
+        - lte
+        - contains
+    ExecutionStatus:
+      type: string
+      enum:
+        - pending
+        - running
+        - completed
+        - failed
+        - skipped
+    ErrorResponse:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        details:
+          type: object
+          additionalProperties: true
+          nullable: true
+  responses:
+    BadRequest:
+      description: Некорректный запрос.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: Пользователь не аутентифицирован.
+    Forbidden:
+      description: Нет прав на операцию.
+    NotFound:
+      description: Ресурс не найден.
+    Conflict:
+      description: Конфликт состояния или повторный запрос.

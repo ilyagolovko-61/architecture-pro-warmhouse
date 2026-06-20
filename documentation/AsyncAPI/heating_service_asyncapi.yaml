@@ -1,0 +1,407 @@
+asyncapi: 3.1.0
+info:
+  title: Heating Control Service AsyncAPI
+  version: 1.0.0
+  description: >
+    Асинхронные контракты между Heating Control Service и Partner Device
+    Adapter.
+
+
+    Heating Control Service публикует команды управления отопительными
+    устройствами
+
+    в топик `heating.commands`. Partner Device Adapter читает эти команды,
+
+    преобразует их в протокол конкретного устройства и отправляет устройству.
+
+
+    Partner Device Adapter публикует фактические события отопительных устройств
+
+    в топик `heating.events`. Heating Control Service читает эти события,
+
+    сохраняет их в `heating_events`, обновляет `heating_device_state` и статусы
+
+    команд в `heating_commands`.
+
+
+    Automation Scenario Service публикует запросы на действия сценариев в
+    `automation.action-requests`. Heating Control Service читает адресованные
+    ему сообщения, создаёт команды в `heating_commands` и публикует их в
+    `heating.commands` через стандартный command publisher.
+defaultContentType: application/json
+servers:
+  messageBroker:
+    host: 'broker.warmhouse.example.com:9092'
+    protocol: kafka
+    description: Брокер сообщений To-Be экосистемы умного дома.
+  localBroker:
+    host: 'localhost:9092'
+    protocol: kafka
+    description: Локальный брокер для разработки.
+channels:
+  heating.commands:
+    address: heating.commands
+    messages:
+      publishHeatingCommand.message:
+        $ref: '#/components/messages/HeatingCommandMessage'
+    description: |
+      Топик команд для отопительных устройств.
+      Producer: Heating Control Service.
+      Consumer: Partner Device Adapter.
+  heating.events:
+    address: heating.events
+    messages:
+      consumeHeatingEvent.message:
+        $ref: '#/components/messages/HeatingEventMessage'
+    description: |
+      Топик фактических событий от отопительных устройств.
+      Producer: Partner Device Adapter.
+      Consumer: Heating Control Service.
+  automation.action-requests:
+    address: automation.action-requests
+    messages:
+      consumeAutomationActionRequest.message:
+        $ref: '#/components/messages/AutomationActionRequestMessage'
+    description: |
+      Запросы сценариев автоматизации на выполнение действий.
+      Producer: Automation Scenario Service.
+      Consumer: Heating Control Service.
+operations:
+  publishHeatingCommand:
+    action: send
+    channel:
+      $ref: '#/channels/heating.commands'
+    summary: Опубликовать команду управления отопительным устройством
+    description: |
+      Сообщение публикуется фоновой джобой Heating Command Publisher Job после
+      чтения принятой команды из `heating_commands`.
+    messages:
+      - $ref: '#/channels/heating.commands/messages/publishHeatingCommand.message'
+  consumeHeatingEvent:
+    action: receive
+    channel:
+      $ref: '#/channels/heating.events'
+    summary: Получить фактическое событие отопительного устройства
+    description: |
+      Сообщение читается Heating Events Queue Adapter. Consumer должен
+      обрабатывать `sourceEventId` идемпотентно, чтобы повторная доставка
+      события не создавала дубли и не применяла одно событие дважды.
+    messages:
+      - $ref: '#/channels/heating.events/messages/consumeHeatingEvent.message'
+  consumeAutomationActionRequest:
+    action: receive
+    channel:
+      $ref: '#/channels/automation.action-requests'
+    summary: Получить запрос сценария на действие отопления
+    description: |
+      Сообщение читается Automation Action Queue Adapter. Consumer обрабатывает
+      `actionRequestId` идемпотентно и создаёт команду отопления только для
+      сообщений с targetService=Heating Control Service.
+    messages:
+      - $ref: '#/channels/automation.action-requests/messages/consumeAutomationActionRequest.message'
+components:
+  messages:
+    HeatingCommandMessage:
+      name: HeatingCommandMessage
+      title: Команда отопительному устройству
+      summary: >-
+        Команда, которую Heating Control Service отправляет в Partner Device
+        Adapter.
+      contentType: application/json
+      headers:
+        $ref: '#/components/schemas/MessageHeaders'
+      payload:
+        $ref: '#/components/schemas/HeatingCommandPayload'
+      examples:
+        - name: setTargetTemperature
+          summary: Установить целевую температуру
+          headers:
+            messageId: msg-20260612-000001
+            correlationId: 6ff421c9-99f7-49e9-a902-0486e299fc08
+            producedAt: '2026-06-12T09:31:01Z'
+          payload:
+            commandId: 6ff421c9-99f7-49e9-a902-0486e299fc08
+            deviceId: 7a088e38-88f3-42de-9901-55e9ec8b3286
+            externalDeviceId: 88395e50-3b53-4d2e-9753-b6f43cb1a879
+            commandType: set_target_temperature
+            targetPowerState: 'on'
+            targetTemperature: 23
+            targetModeId: null
+            requestedByUserId: ac6f4c5c-9957-44c6-a71a-09ea9eb0673c
+            requestedAt: '2026-06-12T09:31:00Z'
+            publishedAt: '2026-06-12T09:31:01Z'
+    HeatingEventMessage:
+      name: HeatingEventMessage
+      title: Фактическое событие отопительного устройства
+      summary: >-
+        Событие, которое Partner Device Adapter отправляет в Heating Control
+        Service.
+      contentType: application/json
+      headers:
+        $ref: '#/components/schemas/MessageHeaders'
+      payload:
+        $ref: '#/components/schemas/HeatingEventPayload'
+      examples:
+        - name: temperatureChanged
+          summary: Устройство сообщило новое фактическое состояние
+          headers:
+            messageId: msg-20260612-000002
+            correlationId: 6ff421c9-99f7-49e9-a902-0486e299fc08
+            producedAt: '2026-06-12T09:31:05Z'
+          payload:
+            sourceEventId: evt-20260612-000001
+            commandId: 6ff421c9-99f7-49e9-a902-0486e299fc08
+            deviceId: 7a088e38-88f3-42de-9901-55e9ec8b3286
+            externalDeviceId: 88395e50-3b53-4d2e-9753-b6f43cb1a879
+            eventType: temperature_changed
+            powerState: 'on'
+            currentTemperature: 21.6
+            targetTemperature: 23
+            activeModeId: 077489f5-7a6d-41ea-a8c8-3ca87478f851
+            errorCode: null
+            occurredAt: '2026-06-12T09:31:04Z'
+            receivedAt: '2026-06-12T09:31:05Z'
+    AutomationActionRequestMessage:
+      name: AutomationActionRequestMessage
+      title: Запрос сценария на действие отопления
+      summary: Запрос от Automation Scenario Service на создание команды отопления.
+      contentType: application/json
+      headers:
+        $ref: '#/components/schemas/MessageHeaders'
+      payload:
+        $ref: '#/components/schemas/AutomationActionRequestPayload'
+      examples:
+        - name: turnHeatingOn
+          summary: Включить отопление по сценарию
+          headers:
+            messageId: msg-20260612-000202
+            correlationId: f78fb444-379c-4d5a-a1d1-d7e6f1125dac
+            producedAt: '2026-06-12T09:31:06Z'
+          payload:
+            actionRequestId: 6ca710e6-bf26-4c66-84ab-6321c3d050bd
+            scenarioId: f78fb444-379c-4d5a-a1d1-d7e6f1125dac
+            executionId: 7f68ea47-9376-4661-a9ed-5a95cab6609a
+            actionId: 0203a2d9-e4dc-4ad7-a34a-3b47612d6716
+            targetService: Heating Control Service
+            installedDeviceId: 88395e50-3b53-4d2e-9753-b6f43cb1a879
+            actionType: set_power
+            payload:
+              targetPowerState: 'on'
+            requestedAt: '2026-06-12T09:31:06Z'
+  schemas:
+    MessageHeaders:
+      type: object
+      required:
+        - messageId
+        - producedAt
+      properties:
+        messageId:
+          type: string
+          description: Уникальный идентификатор сообщения в брокере.
+          example: msg-20260612-000001
+        correlationId:
+          type: string
+          format: uuid
+          nullable: true
+          description: >
+            Идентификатор команды для связи команды и последующего события.
+
+            Может отсутствовать у событий, которые пришли не как результат
+            команды
+
+            из Heating Control Service.
+        producedAt:
+          type: string
+          format: date-time
+          description: Время публикации сообщения producer-компонентом.
+    HeatingCommandPayload:
+      type: object
+      required:
+        - commandId
+        - deviceId
+        - externalDeviceId
+        - commandType
+        - requestedByUserId
+        - requestedAt
+        - publishedAt
+      properties:
+        commandId:
+          type: string
+          format: uuid
+          description: Идентификатор записи в `heating_commands`.
+        deviceId:
+          type: string
+          format: uuid
+          description: Идентификатор отопительного устройства в Heating Control Service.
+        externalDeviceId:
+          type: string
+          description: Идентификатор устройства для Partner Device Adapter.
+        commandType:
+          $ref: '#/components/schemas/HeatingCommandType'
+        targetPowerState:
+          $ref: '#/components/schemas/NullableHeatingPowerState'
+        targetTemperature:
+          type: number
+          format: double
+          nullable: true
+          minimum: 5
+          maximum: 35
+          description: Целевая температура для commandType=set_target_temperature.
+        targetModeId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Целевой режим для commandType=set_mode.
+        requestedByUserId:
+          type: string
+          format: uuid
+          description: 'Пользователь, который создал команду.'
+        requestedAt:
+          type: string
+          format: date-time
+          description: Время создания команды в Heating Control Service.
+        publishedAt:
+          type: string
+          format: date-time
+          description: Время публикации команды в `heating.commands`.
+    HeatingEventPayload:
+      type: object
+      required:
+        - sourceEventId
+        - deviceId
+        - externalDeviceId
+        - eventType
+        - powerState
+        - occurredAt
+        - receivedAt
+      properties:
+        sourceEventId:
+          type: string
+          description: >
+            Уникальный идентификатор события от Partner Device Adapter или
+            устройства.
+
+            Используется Heating Control Service для идемпотентной обработки.
+        commandId:
+          type: string
+          format: uuid
+          nullable: true
+          description: >
+            Идентификатор команды, если событие является результатом команды из
+
+            `heating.commands`. Может отсутствовать для внешних изменений
+            состояния.
+        deviceId:
+          type: string
+          format: uuid
+          description: Идентификатор отопительного устройства в Heating Control Service.
+        externalDeviceId:
+          type: string
+          description: Идентификатор устройства в Partner Device Adapter.
+        eventType:
+          $ref: '#/components/schemas/HeatingEventType'
+        powerState:
+          $ref: '#/components/schemas/HeatingPowerState'
+        currentTemperature:
+          type: number
+          format: double
+          nullable: true
+          description: 'Фактическая температура, полученная от устройства.'
+        targetTemperature:
+          type: number
+          format: double
+          nullable: true
+          description: 'Целевая температура, которую устройство применило или сообщает.'
+        activeModeId:
+          type: string
+          format: uuid
+          nullable: true
+          description: 'Активный режим отопления, если устройство поддерживает режимы.'
+        errorCode:
+          type: string
+          nullable: true
+          description: Код ошибки устройства или адаптера.
+        occurredAt:
+          type: string
+          format: date-time
+          description: 'Время, когда событие фактически произошло на устройстве.'
+        receivedAt:
+          type: string
+          format: date-time
+          description: 'Время, когда Partner Device Adapter получил событие от устройства.'
+    AutomationActionRequestPayload:
+      type: object
+      required:
+        - actionRequestId
+        - scenarioId
+        - executionId
+        - actionId
+        - targetService
+        - installedDeviceId
+        - actionType
+        - payload
+        - requestedAt
+      properties:
+        actionRequestId:
+          type: string
+          format: uuid
+          description: Идентификатор запроса на действие для идемпотентной обработки.
+        scenarioId:
+          type: string
+          format: uuid
+          description: Сценарий, который сформировал действие.
+        executionId:
+          type: string
+          format: uuid
+          description: Запуск сценария.
+        actionId:
+          type: string
+          format: uuid
+          description: Действие внутри сценария.
+        targetService:
+          type: string
+          description: Доменный сервис, которому адресовано действие.
+          example: Heating Control Service
+        installedDeviceId:
+          type: string
+          format: uuid
+          description: Целевое установленное устройство.
+        actionType:
+          type: string
+          description: Тип действия в терминах Heating Control Service.
+          example: set_power
+        payload:
+          type: object
+          additionalProperties: true
+          description: Параметры действия.
+        requestedAt:
+          type: string
+          format: date-time
+          description: Время формирования запроса на действие.
+    HeatingCommandType:
+      type: string
+      enum:
+        - turn_on
+        - turn_off
+        - set_target_temperature
+        - set_mode
+    HeatingEventType:
+      type: string
+      enum:
+        - heating_turned_on
+        - heating_turned_off
+        - temperature_changed
+        - target_temperature_changed
+        - mode_changed
+        - error_detected
+    HeatingPowerState:
+      type: string
+      enum:
+        - 'on'
+        - 'off'
+    NullableHeatingPowerState:
+      type: string
+      nullable: true
+      enum:
+        - 'on'
+        - 'off'

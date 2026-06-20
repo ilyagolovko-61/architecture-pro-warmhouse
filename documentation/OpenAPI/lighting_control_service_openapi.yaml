@@ -1,0 +1,712 @@
+openapi: 3.0.3
+info:
+  title: Lighting Control Service API
+  version: 1.0.0
+  description: |
+    REST API сервиса управления светом.
+
+    Сервис хранит световые устройства, их текущее состояние, историю фактических
+    событий и команды пользователя. Команды принимаются синхронно через REST API,
+    сохраняются в lighting schema и далее асинхронно публикуются в топик
+    `lighting.commands`. Фактическое выполнение подтверждается событиями устройств
+    из `lighting.events`, после чего сервис обновляет статус команды, текущее
+    состояние и историю событий.
+servers:
+  - url: https://api.warmhouse.example.com
+    description: API Gateway
+  - url: http://localhost:8080
+    description: Local development
+
+tags:
+  - name: Lighting devices
+    description: Световые устройства, доступные пользователю в доме.
+  - name: Lighting state
+    description: Текущее состояние световых устройств.
+  - name: Lighting commands
+    description: Команды управления светом и статусы их выполнения.
+  - name: Lighting events
+    description: История фактических событий от световых устройств.
+
+security:
+  - bearerAuth: []
+
+paths:
+  /lighting/devices:
+    get:
+      tags:
+        - Lighting devices
+      summary: Получить световые устройства дома
+      description: Возвращает список световых устройств, привязанных к дому.
+      operationId: listLightingDevices
+      parameters:
+        - $ref: '#/components/parameters/HouseId'
+        - name: status
+          in: query
+          required: false
+          description: Фильтр по статусу устройства.
+          schema:
+            $ref: '#/components/schemas/LightingDeviceStatus'
+      responses:
+        '200':
+          description: Список световых устройств.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LightingDevice'
+              examples:
+                success:
+                  value:
+                    items:
+                      - id: a4e6074d-e64e-4e58-9f2e-ea321b6c0cb6
+                        houseId: 2d219f2a-559d-42ee-a7c0-7eb85d43be21
+                        installedDeviceId: 941bd2e5-9c89-48b6-bd08-248ad6b89361
+                        name: Свет в гостиной
+                        deviceKind: smart_lamp
+                        status: active
+                        supportsBrightness: true
+                        supportsColorTemperature: true
+                        supportsColor: false
+                        createdAt: '2026-06-12T09:00:00Z'
+                        updatedAt: '2026-06-12T09:00:00Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /lighting/devices/{deviceId}:
+    get:
+      tags:
+        - Lighting devices
+      summary: Получить световое устройство
+      description: Возвращает карточку светового устройства без истории событий.
+      operationId: getLightingDevice
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+      responses:
+        '200':
+          description: Световое устройство найдено.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LightingDevice'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /lighting/devices/{deviceId}/state:
+    get:
+      tags:
+        - Lighting state
+      summary: Получить текущее состояние светового устройства
+      description: Возвращает актуальный snapshot состояния устройства из lighting_device_state.
+      operationId: getLightingDeviceState
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+      responses:
+        '200':
+          description: Текущее состояние светового устройства.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LightingDeviceState'
+              examples:
+                success:
+                  value:
+                    deviceId: a4e6074d-e64e-4e58-9f2e-ea321b6c0cb6
+                    powerState: on
+                    brightnessPercent: 75
+                    colorTemperatureKelvin: 3200
+                    colorHex: null
+                    lastErrorCode: null
+                    lastEventAt: '2026-06-12T09:30:10Z'
+                    updatedAt: '2026-06-12T09:30:11Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /lighting/devices/{deviceId}/commands:
+    post:
+      tags:
+        - Lighting commands
+      summary: Создать команду управления светом
+      description: |
+        Создаёт команду для светового устройства и возвращает её идентификатор.
+        Метод не ждёт фактического выполнения команды устройством. После сохранения
+        команда публикуется в `lighting.commands`, а результат выполнения позже
+        отражается в статусе команды и текущем состоянии устройства.
+      operationId: createLightingCommand
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateLightingCommandRequest'
+            examples:
+              turnOn:
+                summary: Включить свет
+                value:
+                  commandType: turn_on
+              setBrightness:
+                summary: Установить яркость
+                value:
+                  commandType: set_brightness
+                  targetBrightnessPercent: 75
+              setColorTemperature:
+                summary: Установить цветовую температуру
+                value:
+                  commandType: set_color_temperature
+                  targetColorTemperatureKelvin: 3200
+      responses:
+        '202':
+          description: Команда принята и будет выполнена асинхронно.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LightingCommand'
+              examples:
+                accepted:
+                  value:
+                    id: 43080e58-5ebc-4048-a9a3-7eaf2f47ee23
+                    deviceId: a4e6074d-e64e-4e58-9f2e-ea321b6c0cb6
+                    commandType: set_brightness
+                    targetPowerState: null
+                    targetBrightnessPercent: 75
+                    targetColorTemperatureKelvin: null
+                    targetColorHex: null
+                    status: accepted
+                    failureReason: null
+                    requestedByUserId: ac6f4c5c-9957-44c6-a71a-09ea9eb0673c
+                    requestedAt: '2026-06-12T09:31:00Z'
+                    publishedAt: null
+                    completedAt: null
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+    get:
+      tags:
+        - Lighting commands
+      summary: Получить историю команд светового устройства
+      description: Возвращает команды управления светом для выбранного устройства.
+      operationId: listLightingCommands
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+        - name: status
+          in: query
+          required: false
+          description: Фильтр по статусу команды.
+          schema:
+            $ref: '#/components/schemas/LightingCommandStatus'
+        - $ref: '#/components/parameters/FromDateTime'
+        - $ref: '#/components/parameters/ToDateTime'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: История команд светового устройства.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LightingCommand'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /lighting/commands/{commandId}:
+    get:
+      tags:
+        - Lighting commands
+      summary: Получить команду управления светом
+      description: Возвращает команду и её текущий статус.
+      operationId: getLightingCommand
+      parameters:
+        - $ref: '#/components/parameters/CommandId'
+      responses:
+        '200':
+          description: Команда найдена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LightingCommand'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /lighting/devices/{deviceId}/events:
+    get:
+      tags:
+        - Lighting events
+      summary: Получить историю событий светового устройства
+      description: |
+        Возвращает историю фактических событий устройства за период.
+        Используется для просмотра истории и проверки сценариев автоматизации.
+      operationId: listLightingEvents
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+        - $ref: '#/components/parameters/FromDateTime'
+        - $ref: '#/components/parameters/ToDateTime'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: История событий светового устройства.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LightingEvent'
+              examples:
+                success:
+                  value:
+                    items:
+                      - id: 7fd6b8fd-d43f-42d7-9d70-2f62c9027d76
+                        deviceId: a4e6074d-e64e-4e58-9f2e-ea321b6c0cb6
+                        eventType: brightness_changed
+                        powerState: on
+                        brightnessPercent: 75
+                        colorTemperatureKelvin: 3200
+                        colorHex: null
+                        errorCode: null
+                        sourceEventId: evt-20260612-000021
+                        occurredAt: '2026-06-12T09:30:10Z'
+                        receivedAt: '2026-06-12T09:30:11Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    HouseId:
+      name: houseId
+      in: query
+      required: true
+      description: Идентификатор дома из User & Access Service.
+      schema:
+        type: string
+        format: uuid
+      example: 2d219f2a-559d-42ee-a7c0-7eb85d43be21
+    DeviceId:
+      name: deviceId
+      in: path
+      required: true
+      description: Идентификатор светового устройства в Lighting Control Service.
+      schema:
+        type: string
+        format: uuid
+      example: a4e6074d-e64e-4e58-9f2e-ea321b6c0cb6
+    CommandId:
+      name: commandId
+      in: path
+      required: true
+      description: Идентификатор команды управления светом.
+      schema:
+        type: string
+        format: uuid
+      example: 43080e58-5ebc-4048-a9a3-7eaf2f47ee23
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: |
+        Ключ идемпотентности для повторной отправки команды без создания дубля.
+        Рекомендуется для клиентских приложений и сценариев автоматизации.
+      schema:
+        type: string
+        maxLength: 128
+      example: set-light-a4e6074d-20260612-093100
+    FromDateTime:
+      name: from
+      in: query
+      required: false
+      description: Начало периода в формате ISO 8601.
+      schema:
+        type: string
+        format: date-time
+      example: '2026-06-12T00:00:00Z'
+    ToDateTime:
+      name: to
+      in: query
+      required: false
+      description: Конец периода в формате ISO 8601.
+      schema:
+        type: string
+        format: date-time
+      example: '2026-06-12T23:59:59Z'
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Максимальное количество записей в ответе.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 1000
+        default: 100
+
+  schemas:
+    LightingDevice:
+      type: object
+      required:
+        - id
+        - houseId
+        - installedDeviceId
+        - name
+        - deviceKind
+        - status
+        - supportsBrightness
+        - supportsColorTemperature
+        - supportsColor
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        houseId:
+          type: string
+          format: uuid
+          description: Идентификатор дома из User & Access Service.
+        installedDeviceId:
+          type: string
+          format: uuid
+          description: Идентификатор установленного устройства из Device Onboarding Service.
+        name:
+          type: string
+          example: Свет в гостиной
+        deviceKind:
+          type: string
+          example: smart_lamp
+        status:
+          $ref: '#/components/schemas/LightingDeviceStatus'
+        supportsBrightness:
+          type: boolean
+        supportsColorTemperature:
+          type: boolean
+        supportsColor:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    LightingDeviceState:
+      type: object
+      required:
+        - deviceId
+        - powerState
+        - lastEventAt
+        - updatedAt
+      properties:
+        deviceId:
+          type: string
+          format: uuid
+        powerState:
+          $ref: '#/components/schemas/LightingPowerState'
+        brightnessPercent:
+          type: integer
+          nullable: true
+          minimum: 0
+          maximum: 100
+        colorTemperatureKelvin:
+          type: integer
+          nullable: true
+          minimum: 1500
+          maximum: 9000
+        colorHex:
+          type: string
+          nullable: true
+          pattern: '^#[0-9A-Fa-f]{6}$'
+          example: '#FFE0B2'
+        lastErrorCode:
+          type: string
+          nullable: true
+        lastEventAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    CreateLightingCommandRequest:
+      type: object
+      required:
+        - commandType
+      properties:
+        commandType:
+          $ref: '#/components/schemas/LightingCommandType'
+        targetBrightnessPercent:
+          type: integer
+          nullable: true
+          minimum: 0
+          maximum: 100
+          description: Целевая яркость. Передаётся для commandType=set_brightness.
+        targetColorTemperatureKelvin:
+          type: integer
+          nullable: true
+          minimum: 1500
+          maximum: 9000
+          description: Целевая цветовая температура. Передаётся для commandType=set_color_temperature.
+        targetColorHex:
+          type: string
+          nullable: true
+          pattern: '^#[0-9A-Fa-f]{6}$'
+          description: Целевой цвет. Передаётся для commandType=set_color.
+
+    LightingCommand:
+      type: object
+      required:
+        - id
+        - deviceId
+        - commandType
+        - status
+        - requestedByUserId
+        - requestedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        deviceId:
+          type: string
+          format: uuid
+        commandType:
+          $ref: '#/components/schemas/LightingCommandType'
+        targetPowerState:
+          $ref: '#/components/schemas/NullableLightingPowerState'
+        targetBrightnessPercent:
+          type: integer
+          nullable: true
+          minimum: 0
+          maximum: 100
+        targetColorTemperatureKelvin:
+          type: integer
+          nullable: true
+          minimum: 1500
+          maximum: 9000
+        targetColorHex:
+          type: string
+          nullable: true
+          pattern: '^#[0-9A-Fa-f]{6}$'
+        status:
+          $ref: '#/components/schemas/LightingCommandStatus'
+        failureReason:
+          type: string
+          nullable: true
+        requestedByUserId:
+          type: string
+          format: uuid
+        requestedAt:
+          type: string
+          format: date-time
+        publishedAt:
+          type: string
+          format: date-time
+          nullable: true
+        completedAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    LightingEvent:
+      type: object
+      required:
+        - id
+        - deviceId
+        - eventType
+        - powerState
+        - sourceEventId
+        - occurredAt
+        - receivedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        deviceId:
+          type: string
+          format: uuid
+        eventType:
+          $ref: '#/components/schemas/LightingEventType'
+        powerState:
+          $ref: '#/components/schemas/LightingPowerState'
+        brightnessPercent:
+          type: integer
+          nullable: true
+          minimum: 0
+          maximum: 100
+        colorTemperatureKelvin:
+          type: integer
+          nullable: true
+          minimum: 1500
+          maximum: 9000
+        colorHex:
+          type: string
+          nullable: true
+          pattern: '^#[0-9A-Fa-f]{6}$'
+        errorCode:
+          type: string
+          nullable: true
+        sourceEventId:
+          type: string
+          description: Идентификатор события из lighting.events для идемпотентной обработки.
+        occurredAt:
+          type: string
+          format: date-time
+        receivedAt:
+          type: string
+          format: date-time
+
+    LightingDeviceStatus:
+      type: string
+      enum:
+        - active
+        - inactive
+        - offline
+        - error
+        - removed
+
+    LightingPowerState:
+      type: string
+      enum:
+        - on
+        - off
+
+    NullableLightingPowerState:
+      type: string
+      nullable: true
+      enum:
+        - on
+        - off
+
+    LightingCommandType:
+      type: string
+      enum:
+        - turn_on
+        - turn_off
+        - set_brightness
+        - set_color_temperature
+        - set_color
+
+    LightingCommandStatus:
+      type: string
+      enum:
+        - accepted
+        - published
+        - completed
+        - failed
+        - cancelled
+
+    LightingEventType:
+      type: string
+      enum:
+        - light_turned_on
+        - light_turned_off
+        - brightness_changed
+        - color_temperature_changed
+        - color_changed
+        - error_detected
+
+    ErrorResponse:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          example: validation_error
+        message:
+          type: string
+          example: Некорректные параметры запроса.
+        details:
+          type: object
+          additionalProperties: true
+          nullable: true
+
+  responses:
+    BadRequest:
+      description: Некорректный запрос.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: Не передан или некорректен JWT.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Forbidden:
+      description: У пользователя нет доступа к дому или устройству.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: Световое устройство или команда не найдены.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Conflict:
+      description: Конфликт состояния, например уже есть активная команда для устройства.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnprocessableEntity:
+      description: Команда не поддерживается устройством или невозможна в текущем состоянии.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'

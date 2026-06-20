@@ -1,0 +1,104 @@
+{
+    "info": {
+        "_postman_id": "7c4d0b5a-0c26-4f04-b7b8-86f3d6c2f2e1",
+        "name": "Smart Home Heating Integration API",
+        "description": "Коллекция для локальной проверки интеграции smart_home с heating-api. Основные методы: POST /api/v1/sensors/{id}/heating-command и GET /api/v1/sensors/{id}/heating-state.",
+        "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+    },
+    "item": [
+        {
+            "name": "Create Heating Sensor",
+            "request": {
+                "method": "POST",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n    \"name\": \"Living Room Heating\",\n    \"type\": \"heating\",\n    \"location\": \"Living Room\",\n    \"unit\": \"C\"\n}"
+                },
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/sensors",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "sensors"
+                    ]
+                },
+                "description": "Создаёт heating-сенсор в монолите. Скопируйте id из ответа в переменную heatingSensorId."
+            },
+            "response": []
+        },
+        {
+            "name": "Create Heating Command",
+            "request": {
+                "method": "POST",
+                "header": [
+                    {
+                        "key": "Content-Type",
+                        "value": "application/json"
+                    }
+                ],
+                "body": {
+                    "mode": "raw",
+                    "raw": "{\n    \"commandType\": \"set_target_temperature\",\n    \"targetTemperature\": 23,\n    \"requestedBy\": \"postman\"\n}"
+                },
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/sensors/{{heatingSensorId}}/heating-command",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "sensors",
+                        "{{heatingSensorId}}",
+                        "heating-command"
+                    ]
+                },
+                "description": "Проксирует команду через smart_home в heating-api. Команда сохраняется в heating_commands и сразу применяется к heating_states."
+            },
+            "response": []
+        },
+        {
+            "name": "Get Heating State",
+            "request": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                    "raw": "{{baseUrl}}/api/v1/sensors/{{heatingSensorId}}/heating-state",
+                    "host": [
+                        "{{baseUrl}}"
+                    ],
+                    "path": [
+                        "api",
+                        "v1",
+                        "sensors",
+                        "{{heatingSensorId}}",
+                        "heating-state"
+                    ]
+                },
+                "description": "Проксирует чтение состояния через smart_home в heating-api. Ответ объединяет состояние отопления и текущую температуру из temperature-api."
+            },
+            "response": []
+        }
+    ],
+    "variable": [
+        {
+            "key": "baseUrl",
+            "value": "http://localhost:8080",
+            "type": "string"
+        },
+        {
+            "key": "heatingSensorId",
+            "value": "1",
+            "type": "string"
+        }
+    ]
+}

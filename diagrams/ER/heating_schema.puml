@@ -1,0 +1,98 @@
+@startuml
+title ER Diagram — heating schema
+
+hide circle
+skinparam linetype ortho
+
+entity "heating_devices" as heating_devices {
+    * id : uuid <<PK>>
+    --
+    * house_id : uuid
+    * external_device_id : uuid
+    * name : varchar
+    * device_kind : varchar
+    * status : varchar
+    * supports_target_temperature : boolean
+    * supports_modes : boolean
+    * created_at : timestamp
+    * updated_at : timestamp
+}
+
+entity "heating_modes" as heating_modes {
+    * id : uuid <<PK>>
+    --
+    * device_id : uuid <<FK>>
+    * code : varchar
+    * name : varchar
+    description : text
+    * is_active : boolean
+}
+
+entity "heating_device_state" as heating_device_state {
+    * device_id : uuid <<PK, FK>>
+    --
+    * power_state : varchar
+    target_temperature : numeric
+    current_temperature : numeric
+    active_mode_id : uuid <<FK>>
+    * command_status : varchar
+    * last_event_at : timestamp
+    * updated_at : timestamp
+}
+
+entity "heating_commands" as heating_commands {
+    * id : uuid <<PK>>
+    --
+    * device_id : uuid <<FK>>
+    * command_type : varchar
+    target_power_state : varchar
+    target_temperature : numeric
+    target_mode_id : uuid <<FK>>
+    * status : varchar
+    failure_reason : text
+    * requested_by_user_id : uuid
+    * requested_at : timestamp
+    published_at : timestamp
+    completed_at : timestamp
+}
+
+entity "heating_events" as heating_events {
+    * id : uuid <<PK>>
+    --
+    * device_id : uuid <<FK>>
+    * event_type : varchar
+    current_temperature : numeric
+    target_temperature : numeric
+    * power_state : varchar
+    active_mode_id : uuid <<FK>>
+    error_code : varchar
+    * source_event_id : varchar
+    * occurred_at : timestamp
+    * received_at : timestamp
+}
+
+heating_devices ||--o{ heating_modes : "has available modes"
+heating_devices ||--|| heating_device_state : "has current state"
+heating_devices ||--o{ heating_commands : "receives commands"
+heating_devices ||--o{ heating_events : "produces events"
+
+heating_modes ||--o{ heating_commands : "target mode"
+heating_modes ||--o{ heating_events : "active mode"
+
+note bottom of heating_commands
+  Команды сохраняются перед публикацией
+  в heating.commands и обновляются после
+  получения фактических событий из heating.events.
+  Таблица хранит историю действий пользователя
+  и статусы их выполнения.
+end note
+
+note bottom of heating_events
+  События хранят историю фактического состояния отопления:
+  изменение температуры, включение/выключение,
+  смену режима и ошибки устройства.
+  Последнее валидное событие обновляет
+  heating_device_state.
+end note
+
+@enduml

@@ -1,0 +1,75 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+title TO-BE C4 Container Diagram — Экосистема управления умным домом
+
+Person(user, "Пользователь", "Владелец дома. Управляет устройствами, смотрит телеметрию, настраивает сценарии.")
+Person(support, "Служба поддержки", "Помогает пользователям с подключением и эксплуатацией.")
+Person(partner, "Партнёр-производитель устройств", "Поставляет устройства и протоколы интеграции.")
+
+System_Boundary(smarthome, "Экосистема управления умным домом") {
+
+    Container(webApp, "Web / Mobile App", "SPA / Mobile", "Интерфейс пользователя для управления домом")
+
+    Container(apiGateway, "API Gateway", "HTTP API", "Единая точка входа, маршрутизация запросов")
+
+    Container(accessService, "User & Access Service", "Microservice", "Пользователи, дома, роли, права доступа, проверка JWT")
+
+    Container(deviceService, "Device Onboarding Service", "Microservice", "Подключение новых устройств, привязка к дому, настройка оборудования")
+
+    Container(heatingService, "Heating Control Service", "Microservice", "Управление отопительным оборудованием и режимами работы")
+
+    Container(lightService, "Lighting Control Service", "Microservice", "Управление светом: включение, яркость, насыщенность, режимы")
+
+    Container(gateService, "Gate Control Service", "Microservice", "Управление автоматическими воротами: открыть, закрыть, заблокировать")
+
+    Container(videoService, "Video Surveillance Service", "Microservice", "Управление видеонаблюдением и удалённым просмотром")
+
+    Container(automationService, "Automation Scenario Service", "Microservice", "Настройка и выполнение сценариев автоматизации")
+
+    Container(partnerAdapter, "Partner Device Adapter", "Microservice", "Интеграция с устройствами партнёров по стандартным протоколам")
+
+    ContainerQueue(messageBroker, "Message Broker", "Kafka / RabbitMQ", "Асинхронные события: телеметрия, команды, статусы устройств")
+
+    ContainerDb(sharedDb, "Shared PostgreSQL", "PostgreSQL", "Общая БД MVP, разделённая на схемы по сервисам")
+
+    ContainerDb(videoStorage, "Video Storage", "Object Storage / File Storage", "Хранение видеопотоков, кадров, архивов")
+}
+
+System_Ext(deviceNetwork, "Устройства умного дома", "Датчики, реле, камеры, ворота, световые модули")
+
+Rel(user, webApp, "Использует", "HTTPS")
+Rel(support, webApp, "Работает с обращениями", "HTTPS")
+Rel(webApp, apiGateway, "Вызывает API", "HTTPS/JSON")
+
+Rel(apiGateway, accessService, "Проверяет пользователя и права", "HTTP/JSON")
+Rel(apiGateway, deviceService, "Подключение и настройка устройств", "HTTP/JSON")
+Rel(apiGateway, heatingService, "Команды отопления", "HTTP/JSON")
+Rel(apiGateway, lightService, "Команды света", "HTTP/JSON")
+Rel(apiGateway, gateService, "Команды ворот", "HTTP/JSON")
+Rel(apiGateway, videoService, "Управление наблюдением", "HTTP/JSON")
+Rel(apiGateway, automationService, "Настройка сценариев", "HTTP/JSON")
+
+Rel(accessService, sharedDb, "Читает/пишет схему access", "SQL")
+Rel(deviceService, sharedDb, "Читает/пишет схему devices", "SQL")
+Rel(heatingService, sharedDb, "Читает/пишет схему heating", "SQL")
+Rel(lightService, sharedDb, "Читает/пишет схему lighting", "SQL")
+Rel(gateService, sharedDb, "Читает/пишет схему gates", "SQL")
+Rel(videoService, sharedDb, "Читает/пишет схему video metadata", "SQL")
+Rel(automationService, sharedDb, "Читает/пишет схему automation", "SQL")
+
+Rel(videoService, videoStorage, "Сохраняет видео/кадры", "S3 API / File API")
+
+Rel(deviceService, partnerAdapter, "Регистрирует/проверяет совместимость устройств", "HTTP/JSON")
+Rel(partnerAdapter, deviceNetwork, "Обменивается командами и статусами", "MQTT/HTTP/Partner Protocols")
+Rel(partner, partnerAdapter, "Предоставляет протоколы и устройства", "Partner API")
+
+Rel(heatingService, messageBroker, "Публикует команды отопления", "events")
+Rel(lightService, messageBroker, "Публикует команды света", "events")
+Rel(gateService, messageBroker, "Публикует команды ворот", "events")
+Rel(videoService, messageBroker, "Публикует команды видеонаблюдения", "events")
+Rel(automationService, messageBroker, "Подписывается на события и публикует команды", "events")
+Rel(partnerAdapter, messageBroker, "Публикует события устройств / получает команды", "events")
+
+
+@enduml

@@ -18,13 +18,15 @@ import (
 type SensorHandler struct {
 	DB                 *db.DB
 	TemperatureService *services.TemperatureService
+	HeatingService     *services.HeatingService
 }
 
 // NewSensorHandler creates a new SensorHandler
-func NewSensorHandler(db *db.DB, temperatureService *services.TemperatureService) *SensorHandler {
+func NewSensorHandler(db *db.DB, temperatureService *services.TemperatureService, heatingService *services.HeatingService) *SensorHandler {
 	return &SensorHandler{
 		DB:                 db,
 		TemperatureService: temperatureService,
+		HeatingService:     heatingService,
 	}
 }
 
@@ -39,6 +41,8 @@ func (h *SensorHandler) RegisterRoutes(router *gin.RouterGroup) {
 		sensors.DELETE("/:id", h.DeleteSensor)
 		sensors.PATCH("/:id/value", h.UpdateSensorValue)
 		sensors.GET("/temperature/:location", h.GetTemperatureByLocation)
+		sensors.GET("/:id/heating-state", h.GetHeatingState)
+		sensors.POST("/:id/heating-command", h.CreateHeatingCommand)
 	}
 }
 
@@ -210,4 +214,70 @@ func (h *SensorHandler) UpdateSensorValue(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "Sensor value updated successfully"})
+}
+
+// GetHeatingState handles GET /api/v1/sensors/:id/heating-state
+func (h *SensorHandler) GetHeatingState(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid sensor ID"})
+		return
+	}
+
+	sensor, err := h.DB.GetSensorByID(context.Background(), id)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Sensor not found"})
+		return
+	}
+
+	if sensor.Type != models.Heating {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Sensor is not a heating device"})
+		return
+	}
+
+	state, err := h.HeatingService.GetState(id)
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": fmt.Sprintf("Failed to fetch heating state: %v", err)})
+		return
+	}
+
+	c.JSON(http.StatusOK, state)
+}
+
+// CreateHeatingCommand handles POST /api/v1/sensors/:id/heating-command
+func (h *SensorHandler) CreateHeatingCommand(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid sensor ID"})
+		return
+	}
+
+	sensor, err := h.DB.GetSensorByID(context.Background(), id)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Sensor not found"})
+		return
+	}
+
+	if sensor.Type != models.Heating {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Sensor is not a heating device"})
+		return
+	}
+
+	var request services.HeatingCommandRequest
+	if err := c.ShouldBindJSON(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	if request.RequestedBy == "" {
+		request.RequestedBy = "smart_home"
+	}
+
+	response, err := h.HeatingService.CreateCommand(id, request)
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": fmt.Sprintf("Failed to create heating command: %v", err)})
+		return
+	}
+
+	c.JSON(http.StatusCreated, response)
 }

@@ -9,6 +9,7 @@ type SensorType string
 
 const (
 	Temperature SensorType = "temperature"
+	Heating     SensorType = "heating"
 )
 
 // Sensor represents a smart home sensor

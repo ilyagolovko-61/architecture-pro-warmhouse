@@ -1,0 +1,402 @@
+asyncapi: 3.1.0
+info:
+  title: Lighting Control Service AsyncAPI
+  version: 1.0.0
+  description: >
+    Асинхронные контракты между Lighting Control Service и Partner Device
+    Adapter.
+
+
+    Lighting Control Service публикует команды управления световыми устройствами
+
+    в топик `lighting.commands`. Partner Device Adapter читает эти команды,
+
+    преобразует их в протокол конкретного устройства и отправляет устройству.
+
+
+    Partner Device Adapter публикует фактические события световых устройств
+
+    в топик `lighting.events`. Lighting Control Service читает эти события,
+
+    сохраняет их в `lighting_events`, обновляет `lighting_device_state` и статусы
+
+    команд в `lighting_commands`.
+
+
+    Automation Scenario Service публикует запросы на действия сценариев в
+    `automation.action-requests`. Lighting Control Service читает адресованные
+    ему сообщения, создаёт команды в `lighting_commands` и публикует их в
+    `lighting.commands` через стандартный command publisher.
+defaultContentType: application/json
+servers:
+  messageBroker:
+    host: 'broker.warmhouse.example.com:9092'
+    protocol: kafka
+    description: Брокер сообщений To-Be экосистемы умного дома.
+  localBroker:
+    host: 'localhost:9092'
+    protocol: kafka
+    description: Локальный брокер для разработки.
+channels:
+  lighting.commands:
+    address: lighting.commands
+    messages:
+      publishLightingCommand.message:
+        $ref: '#/components/messages/LightingCommandMessage'
+    description: |
+      Топик команд для световых устройств.
+      Producer: Lighting Control Service.
+      Consumer: Partner Device Adapter.
+  lighting.events:
+    address: lighting.events
+    messages:
+      consumeLightingEvent.message:
+        $ref: '#/components/messages/LightingEventMessage'
+    description: |
+      Топик фактических событий от световых устройств.
+      Producer: Partner Device Adapter.
+      Consumer: Lighting Control Service.
+  automation.action-requests:
+    address: automation.action-requests
+    messages:
+      consumeAutomationActionRequest.message:
+        $ref: '#/components/messages/AutomationActionRequestMessage'
+    description: |
+      Запросы сценариев автоматизации на выполнение действий.
+      Producer: Automation Scenario Service.
+      Consumer: Lighting Control Service.
+operations:
+  publishLightingCommand:
+    action: send
+    channel:
+      $ref: '#/channels/lighting.commands'
+    summary: Опубликовать команду управления световым устройством
+    description: |
+      Сообщение публикуется фоновой джобой Lighting Command Publisher Job после
+      чтения принятой команды из `lighting_commands`.
+    messages:
+      - $ref: '#/channels/lighting.commands/messages/publishLightingCommand.message'
+  consumeLightingEvent:
+    action: receive
+    channel:
+      $ref: '#/channels/lighting.events'
+    summary: Получить фактическое событие светового устройства
+    description: |
+      Сообщение читается Lighting Events Queue Adapter. Consumer должен
+      обрабатывать `sourceEventId` идемпотентно, чтобы повторная доставка
+      события не создавала дубли и не применяла одно событие дважды.
+    messages:
+      - $ref: '#/channels/lighting.events/messages/consumeLightingEvent.message'
+  consumeAutomationActionRequest:
+    action: receive
+    channel:
+      $ref: '#/channels/automation.action-requests'
+    summary: Получить запрос сценария на действие освещения
+    description: |
+      Сообщение читается Automation Action Queue Adapter. Consumer обрабатывает
+      `actionRequestId` идемпотентно и создаёт команду освещения только для
+      сообщений с targetService=Lighting Control Service.
+    messages:
+      - $ref: '#/channels/automation.action-requests/messages/consumeAutomationActionRequest.message'
+components:
+  messages:
+    LightingCommandMessage:
+      name: LightingCommandMessage
+      title: Команда световому устройству
+      summary: >-
+        Команда, которую Lighting Control Service отправляет в Partner Device
+        Adapter.
+      contentType: application/json
+      headers:
+        $ref: '#/components/schemas/MessageHeaders'
+      payload:
+        $ref: '#/components/schemas/LightingCommandPayload'
+      examples:
+        - name: setBrightness
+          summary: Установить яркость
+          headers:
+            messageId: msg-20260612-000011
+            correlationId: 43080e58-5ebc-4048-a9a3-7eaf2f47ee23
+            producedAt: '2026-06-12T09:31:01Z'
+          payload:
+            commandId: 43080e58-5ebc-4048-a9a3-7eaf2f47ee23
+            deviceId: a4e6074d-e64e-4e58-9f2e-ea321b6c0cb6
+            externalDeviceId: 941bd2e5-9c89-48b6-bd08-248ad6b89361
+            commandType: set_brightness
+            targetPowerState: 'on'
+            targetBrightnessPercent: 75
+            targetColorTemperatureKelvin: null
+            targetColorHex: null
+            requestedByUserId: ac6f4c5c-9957-44c6-a71a-09ea9eb0673c
+            requestedAt: '2026-06-12T09:31:00Z'
+            publishedAt: '2026-06-12T09:31:01Z'
+    LightingEventMessage:
+      name: LightingEventMessage
+      title: Фактическое событие светового устройства
+      summary: >-
+        Событие, которое Partner Device Adapter отправляет в Lighting Control
+        Service.
+      contentType: application/json
+      headers:
+        $ref: '#/components/schemas/MessageHeaders'
+      payload:
+        $ref: '#/components/schemas/LightingEventPayload'
+      examples:
+        - name: brightnessChanged
+          summary: Устройство сообщило новое фактическое состояние
+          headers:
+            messageId: msg-20260612-000012
+            correlationId: 43080e58-5ebc-4048-a9a3-7eaf2f47ee23
+            producedAt: '2026-06-12T09:31:05Z'
+          payload:
+            sourceEventId: evt-20260612-000021
+            commandId: 43080e58-5ebc-4048-a9a3-7eaf2f47ee23
+            deviceId: a4e6074d-e64e-4e58-9f2e-ea321b6c0cb6
+            externalDeviceId: 941bd2e5-9c89-48b6-bd08-248ad6b89361
+            eventType: brightness_changed
+            powerState: 'on'
+            brightnessPercent: 75
+            colorTemperatureKelvin: 3200
+            colorHex: null
+            errorCode: null
+            occurredAt: '2026-06-12T09:31:04Z'
+            receivedAt: '2026-06-12T09:31:05Z'
+    AutomationActionRequestMessage:
+      name: AutomationActionRequestMessage
+      title: Запрос сценария на действие освещения
+      summary: Запрос от Automation Scenario Service на создание команды освещения.
+      contentType: application/json
+      headers:
+        $ref: '#/components/schemas/MessageHeaders'
+      payload:
+        $ref: '#/components/schemas/AutomationActionRequestPayload'
+      examples:
+        - name: setBrightness
+          summary: Установить яркость по сценарию
+          headers:
+            messageId: msg-20260612-000212
+            correlationId: f78fb444-379c-4d5a-a1d1-d7e6f1125dac
+            producedAt: '2026-06-12T09:31:06Z'
+          payload:
+            actionRequestId: 6ca710e6-bf26-4c66-84ab-6321c3d050bd
+            scenarioId: f78fb444-379c-4d5a-a1d1-d7e6f1125dac
+            executionId: 7f68ea47-9376-4661-a9ed-5a95cab6609a
+            actionId: 0203a2d9-e4dc-4ad7-a34a-3b47612d6716
+            targetService: Lighting Control Service
+            installedDeviceId: 941bd2e5-9c89-48b6-bd08-248ad6b89361
+            actionType: set_brightness
+            payload:
+              targetPowerState: 'on'
+              targetBrightnessPercent: 75
+            requestedAt: '2026-06-12T09:31:06Z'
+  schemas:
+    MessageHeaders:
+      type: object
+      required:
+        - messageId
+        - producedAt
+      properties:
+        messageId:
+          type: string
+          description: Уникальный идентификатор сообщения в брокере.
+          example: msg-20260612-000011
+        correlationId:
+          type: string
+          format: uuid
+          nullable: true
+          description: >
+            Идентификатор команды для связи команды и последующего события.
+        producedAt:
+          type: string
+          format: date-time
+          description: Время публикации сообщения producer-компонентом.
+    LightingCommandPayload:
+      type: object
+      required:
+        - commandId
+        - deviceId
+        - externalDeviceId
+        - commandType
+        - requestedByUserId
+        - requestedAt
+        - publishedAt
+      properties:
+        commandId:
+          type: string
+          format: uuid
+          description: Идентификатор записи в `lighting_commands`.
+        deviceId:
+          type: string
+          format: uuid
+          description: Идентификатор светового устройства в Lighting Control Service.
+        externalDeviceId:
+          type: string
+          description: Идентификатор устройства для Partner Device Adapter.
+        commandType:
+          $ref: '#/components/schemas/LightingCommandType'
+        targetPowerState:
+          $ref: '#/components/schemas/NullableLightingPowerState'
+        targetBrightnessPercent:
+          type: integer
+          nullable: true
+          minimum: 0
+          maximum: 100
+          description: Целевая яркость для commandType=set_brightness.
+        targetColorTemperatureKelvin:
+          type: integer
+          nullable: true
+          minimum: 1500
+          maximum: 9000
+          description: Целевая цветовая температура для commandType=set_color_temperature.
+        targetColorHex:
+          type: string
+          nullable: true
+          pattern: '^#[0-9A-Fa-f]{6}$'
+          description: Целевой цвет для commandType=set_color.
+        requestedByUserId:
+          type: string
+          format: uuid
+          description: 'Пользователь, который создал команду.'
+        requestedAt:
+          type: string
+          format: date-time
+          description: Время создания команды в Lighting Control Service.
+        publishedAt:
+          type: string
+          format: date-time
+          description: Время публикации команды в `lighting.commands`.
+    LightingEventPayload:
+      type: object
+      required:
+        - sourceEventId
+        - deviceId
+        - externalDeviceId
+        - eventType
+        - powerState
+        - occurredAt
+        - receivedAt
+      properties:
+        sourceEventId:
+          type: string
+          description: >
+            Уникальный идентификатор события от Partner Device Adapter или
+            устройства.
+        commandId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Идентификатор команды, если событие является результатом команды.
+        deviceId:
+          type: string
+          format: uuid
+          description: Идентификатор светового устройства в Lighting Control Service.
+        externalDeviceId:
+          type: string
+          description: Идентификатор устройства в Partner Device Adapter.
+        eventType:
+          $ref: '#/components/schemas/LightingEventType'
+        powerState:
+          $ref: '#/components/schemas/LightingPowerState'
+        brightnessPercent:
+          type: integer
+          nullable: true
+          minimum: 0
+          maximum: 100
+        colorTemperatureKelvin:
+          type: integer
+          nullable: true
+          minimum: 1500
+          maximum: 9000
+        colorHex:
+          type: string
+          nullable: true
+          pattern: '^#[0-9A-Fa-f]{6}$'
+        errorCode:
+          type: string
+          nullable: true
+          description: Код ошибки устройства или адаптера.
+        occurredAt:
+          type: string
+          format: date-time
+          description: 'Время, когда событие фактически произошло на устройстве.'
+        receivedAt:
+          type: string
+          format: date-time
+          description: 'Время, когда Partner Device Adapter получил событие от устройства.'
+    AutomationActionRequestPayload:
+      type: object
+      required:
+        - actionRequestId
+        - scenarioId
+        - executionId
+        - actionId
+        - targetService
+        - installedDeviceId
+        - actionType
+        - payload
+        - requestedAt
+      properties:
+        actionRequestId:
+          type: string
+          format: uuid
+          description: Идентификатор запроса на действие для идемпотентной обработки.
+        scenarioId:
+          type: string
+          format: uuid
+          description: Сценарий, который сформировал действие.
+        executionId:
+          type: string
+          format: uuid
+          description: Запуск сценария.
+        actionId:
+          type: string
+          format: uuid
+          description: Действие внутри сценария.
+        targetService:
+          type: string
+          description: Доменный сервис, которому адресовано действие.
+          example: Lighting Control Service
+        installedDeviceId:
+          type: string
+          format: uuid
+          description: Целевое установленное устройство.
+        actionType:
+          type: string
+          description: Тип действия в терминах Lighting Control Service.
+          example: set_brightness
+        payload:
+          type: object
+          additionalProperties: true
+          description: Параметры действия.
+        requestedAt:
+          type: string
+          format: date-time
+          description: Время формирования запроса на действие.
+    LightingCommandType:
+      type: string
+      enum:
+        - turn_on
+        - turn_off
+        - set_brightness
+        - set_color_temperature
+        - set_color
+    LightingEventType:
+      type: string
+      enum:
+        - light_turned_on
+        - light_turned_off
+        - brightness_changed
+        - color_temperature_changed
+        - color_changed
+        - error_detected
+    LightingPowerState:
+      type: string
+      enum:
+        - 'on'
+        - 'off'
+    NullableLightingPowerState:
+      type: string
+      nullable: true
+      enum:
+        - 'on'
+        - 'off'

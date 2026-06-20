@@ -1,0 +1,777 @@
+openapi: 3.0.3
+info:
+  title: Device Onboarding Service API
+  version: 1.0.0
+  description: |
+    REST API сервиса подключения устройств.
+
+    Сервис хранит каталог поддерживаемых устройств, проверяет
+    совместимость модели и серийного номера, создаёт заявку на подключение
+    устройства к дому и после успешной проверки регистрирует установленное
+    устройство в schema devices. Доменные сервисы Heating/Lighting/Gate/Video
+    используют installedDeviceId как ссылку на подключённое устройство.
+servers:
+  - url: https://api.warmhouse.example.com
+    description: API Gateway
+  - url: http://localhost:8080
+    description: Local development
+
+tags:
+  - name: Device catalog
+    description: Каталог поддерживаемых моделей, типов устройств и возможностей.
+  - name: Device compatibility
+    description: Проверка возможности подключения устройства к дому.
+  - name: Device onboarding
+    description: Заявки на самостоятельное подключение устройств.
+  - name: Installed devices
+    description: Устройства, уже привязанные к домам пользователей.
+
+security:
+  - bearerAuth: []
+
+paths:
+  /device-catalog/devices:
+    get:
+      tags:
+        - Device catalog
+      summary: Получить каталог поддерживаемых устройств
+      description: Возвращает модели устройств, которые можно подключить к экосистеме.
+      operationId: listCatalogDevices
+      parameters:
+        - name: deviceType
+          in: query
+          required: false
+          description: Фильтр по типу устройства.
+          schema:
+            type: string
+            enum:
+              - heating
+              - lighting
+              - gate
+              - video
+        - name: vendorId
+          in: query
+          required: false
+          description: Фильтр по производителю.
+          schema:
+            type: string
+            format: uuid
+        - name: protocol
+          in: query
+          required: false
+          description: Фильтр по протоколу интеграции.
+          schema:
+            type: string
+            example: MQTT
+        - name: activeOnly
+          in: query
+          required: false
+          description: Вернуть только активные модели.
+          schema:
+            type: boolean
+            default: true
+      responses:
+        '200':
+          description: Список поддерживаемых моделей.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CatalogDevice'
+              examples:
+                success:
+                  value:
+                    items:
+                      - id: 3b7917de-0d24-4b6a-8f7f-1e6905cf6721
+                        vendor:
+                          id: 4cf0625e-f482-4f4d-873f-a91dfd5776e0
+                          name: WarmPartner
+                        deviceType:
+                          code: heating
+                          name: Отопление
+                          targetService: Heating Control Service
+                        model: WH-THERMO-100
+                        displayName: Термореле WH-THERMO-100
+                        protocol: MQTT
+                        firmwareMinVersion: 1.2.0
+                        installationRequirements: Подключение к Wi-Fi 2.4 GHz.
+                        capabilities:
+                          - code: power_control
+                            name: Включение и выключение
+                          - code: target_temperature
+                            name: Целевая температура
+                        active: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /device-onboarding/compatibility-checks:
+    post:
+      tags:
+        - Device compatibility
+      summary: Проверить совместимость устройства
+      description: |
+        Проверяет, можно ли подключить выбранную модель и серийный номер к дому.
+        Метод не создаёт установленное устройство и нужен для предварительной
+        проверки перед запуском подключения.
+      operationId: checkDeviceCompatibility
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompatibilityCheckRequest'
+            examples:
+              heatingDevice:
+                value:
+                  houseId: 2d219f2a-559d-42ee-a7c0-7eb85d43be21
+                  catalogDeviceId: 3b7917de-0d24-4b6a-8f7f-1e6905cf6721
+                  serialNumber: WH100-2026-000123
+                  firmwareVersion: 1.2.3
+      responses:
+        '200':
+          description: Результат проверки совместимости.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompatibilityCheckResult'
+              examples:
+                compatible:
+                  value:
+                    compatible: true
+                    targetService: Heating Control Service
+                    checks:
+                      - name: access
+                        status: passed
+                      - name: catalog
+                        status: passed
+                      - name: serial_number
+                        status: passed
+                      - name: firmware
+                        status: passed
+                    rejectionReason: null
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /houses/{houseId}/device-onboarding/requests:
+    post:
+      tags:
+        - Device onboarding
+      summary: Создать заявку на подключение устройства
+      description: |
+        Создаёт заявку на подключение устройства к дому. Сервис проверяет права
+        пользователя, каталог, серийный номер и совместимость через Partner Device
+        Adapter. При успешной проверке создаётся installedDeviceId и публикуется
+        событие DeviceActivated в devices.events.
+      operationId: createOnboardingRequest
+      parameters:
+        - $ref: '#/components/parameters/HouseIdPath'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateOnboardingRequest'
+            examples:
+              create:
+                value:
+                  catalogDeviceId: 3b7917de-0d24-4b6a-8f7f-1e6905cf6721
+                  serialNumber: WH100-2026-000123
+                  pairingCode: '924153'
+                  displayName: Термореле в гостиной
+                  roomName: Гостиная
+      responses:
+        '202':
+          description: Заявка принята в обработку.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OnboardingRequest'
+              examples:
+                accepted:
+                  value:
+                    id: 24349dfc-1e84-4b8c-a17d-3149d1efbd31
+                    houseId: 2d219f2a-559d-42ee-a7c0-7eb85d43be21
+                    catalogDeviceId: 3b7917de-0d24-4b6a-8f7f-1e6905cf6721
+                    installedDeviceId: null
+                    serialNumber: WH100-2026-000123
+                    status: pending_verification
+                    failureReason: null
+                    requestedByUserId: ac6f4c5c-9957-44c6-a71a-09ea9eb0673c
+                    requestedAt: '2026-06-12T09:20:00Z'
+                    completedAt: null
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+    get:
+      tags:
+        - Device onboarding
+      summary: Получить заявки на подключение дома
+      description: Возвращает историю заявок на подключение устройств к дому.
+      operationId: listOnboardingRequests
+      parameters:
+        - $ref: '#/components/parameters/HouseIdPath'
+        - name: status
+          in: query
+          required: false
+          description: Фильтр по статусу заявки.
+          schema:
+            $ref: '#/components/schemas/OnboardingStatus'
+      responses:
+        '200':
+          description: Список заявок.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/OnboardingRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /device-onboarding/requests/{requestId}:
+    get:
+      tags:
+        - Device onboarding
+      summary: Получить статус заявки на подключение
+      description: Возвращает заявку и шаги её выполнения.
+      operationId: getOnboardingRequest
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: Заявка найдена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OnboardingRequestDetails'
+              examples:
+                active:
+                  value:
+                    id: 24349dfc-1e84-4b8c-a17d-3149d1efbd31
+                    houseId: 2d219f2a-559d-42ee-a7c0-7eb85d43be21
+                    catalogDeviceId: 3b7917de-0d24-4b6a-8f7f-1e6905cf6721
+                    installedDeviceId: 5b69f1b6-cc07-43d4-a361-1d2c0ea62085
+                    serialNumber: WH100-2026-000123
+                    status: active
+                    failureReason: null
+                    requestedByUserId: ac6f4c5c-9957-44c6-a71a-09ea9eb0673c
+                    requestedAt: '2026-06-12T09:20:00Z'
+                    completedAt: '2026-06-12T09:20:08Z'
+                    steps:
+                      - stepType: access_check
+                        status: completed
+                        errorMessage: null
+                      - stepType: catalog_check
+                        status: completed
+                        errorMessage: null
+                      - stepType: serial_number_check
+                        status: completed
+                        errorMessage: null
+                      - stepType: partner_registration
+                        status: completed
+                        errorMessage: null
+                      - stepType: installed_device_created
+                        status: completed
+                        errorMessage: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /houses/{houseId}/installed-devices:
+    get:
+      tags:
+        - Installed devices
+      summary: Получить подключённые устройства дома
+      description: Возвращает устройства, успешно привязанные к дому.
+      operationId: listInstalledDevices
+      parameters:
+        - $ref: '#/components/parameters/HouseIdPath'
+        - name: targetService
+          in: query
+          required: false
+          description: Фильтр по доменному сервису, который управляет устройством.
+          schema:
+            type: string
+            example: Heating Control Service
+        - name: status
+          in: query
+          required: false
+          description: Фильтр по статусу установленного устройства.
+          schema:
+            $ref: '#/components/schemas/InstalledDeviceStatus'
+      responses:
+        '200':
+          description: Список подключённых устройств.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - items
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/InstalledDevice'
+              examples:
+                success:
+                  value:
+                    items:
+                      - id: 5b69f1b6-cc07-43d4-a361-1d2c0ea62085
+                        houseId: 2d219f2a-559d-42ee-a7c0-7eb85d43be21
+                        catalogDeviceId: 3b7917de-0d24-4b6a-8f7f-1e6905cf6721
+                        serialNumber: WH100-2026-000123
+                        externalDeviceId: partner-938424
+                        displayName: Термореле в гостиной
+                        roomName: Гостиная
+                        status: active
+                        targetService: Heating Control Service
+                        installedAt: '2026-06-12T09:20:08Z'
+                        activatedAt: '2026-06-12T09:20:08Z'
+                        lastSeenAt: '2026-06-12T09:31:10Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    HouseIdPath:
+      name: houseId
+      in: path
+      required: true
+      description: Идентификатор дома.
+      schema:
+        type: string
+        format: uuid
+    RequestId:
+      name: requestId
+      in: path
+      required: true
+      description: Идентификатор заявки на подключение.
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Ключ идемпотентности для повторной отправки запроса.
+      schema:
+        type: string
+        maxLength: 128
+
+  schemas:
+    VendorRef:
+      type: object
+      required:
+        - id
+        - name
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+
+    DeviceTypeRef:
+      type: object
+      required:
+        - code
+        - name
+        - targetService
+      properties:
+        code:
+          type: string
+          example: heating
+        name:
+          type: string
+          example: Отопление
+        targetService:
+          type: string
+          example: Heating Control Service
+
+    DeviceCapability:
+      type: object
+      required:
+        - code
+        - name
+      properties:
+        code:
+          type: string
+          example: power_control
+        name:
+          type: string
+          example: Включение и выключение
+        config:
+          type: object
+          additionalProperties: true
+          nullable: true
+
+    CatalogDevice:
+      type: object
+      required:
+        - id
+        - vendor
+        - deviceType
+        - model
+        - displayName
+        - protocol
+        - capabilities
+        - active
+      properties:
+        id:
+          type: string
+          format: uuid
+        vendor:
+          $ref: '#/components/schemas/VendorRef'
+        deviceType:
+          $ref: '#/components/schemas/DeviceTypeRef'
+        model:
+          type: string
+        displayName:
+          type: string
+        description:
+          type: string
+          nullable: true
+        protocol:
+          type: string
+          example: MQTT
+        firmwareMinVersion:
+          type: string
+          nullable: true
+        installationRequirements:
+          type: string
+          nullable: true
+        capabilities:
+          type: array
+          items:
+            $ref: '#/components/schemas/DeviceCapability'
+        active:
+          type: boolean
+
+    CompatibilityCheckRequest:
+      type: object
+      required:
+        - houseId
+        - catalogDeviceId
+        - serialNumber
+      properties:
+        houseId:
+          type: string
+          format: uuid
+        catalogDeviceId:
+          type: string
+          format: uuid
+        serialNumber:
+          type: string
+          maxLength: 128
+        firmwareVersion:
+          type: string
+          nullable: true
+
+    CompatibilityCheckResult:
+      type: object
+      required:
+        - compatible
+        - checks
+      properties:
+        compatible:
+          type: boolean
+        targetService:
+          type: string
+          nullable: true
+          example: Heating Control Service
+        checks:
+          type: array
+          items:
+            $ref: '#/components/schemas/CompatibilityCheck'
+        rejectionReason:
+          type: string
+          nullable: true
+
+    CompatibilityCheck:
+      type: object
+      required:
+        - name
+        - status
+      properties:
+        name:
+          type: string
+          enum:
+            - access
+            - catalog
+            - serial_number
+            - firmware
+            - partner_registration
+        status:
+          type: string
+          enum:
+            - passed
+            - failed
+            - skipped
+        message:
+          type: string
+          nullable: true
+
+    InstalledDevice:
+      type: object
+      required:
+        - id
+        - houseId
+        - catalogDeviceId
+        - serialNumber
+        - status
+        - targetService
+        - installedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        houseId:
+          type: string
+          format: uuid
+        catalogDeviceId:
+          type: string
+          format: uuid
+        serialNumber:
+          type: string
+        externalDeviceId:
+          type: string
+          nullable: true
+        displayName:
+          type: string
+          nullable: true
+        roomName:
+          type: string
+          nullable: true
+        status:
+          $ref: '#/components/schemas/InstalledDeviceStatus'
+        targetService:
+          type: string
+          example: Heating Control Service
+        installedAt:
+          type: string
+          format: date-time
+        activatedAt:
+          type: string
+          format: date-time
+          nullable: true
+        lastSeenAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    CreateOnboardingRequest:
+      type: object
+      required:
+        - catalogDeviceId
+        - serialNumber
+      properties:
+        catalogDeviceId:
+          type: string
+          format: uuid
+        serialNumber:
+          type: string
+          maxLength: 128
+        pairingCode:
+          type: string
+          nullable: true
+          description: Код сопряжения с упаковки или экрана устройства.
+        displayName:
+          type: string
+          nullable: true
+          maxLength: 255
+        roomName:
+          type: string
+          nullable: true
+          maxLength: 255
+
+    OnboardingRequest:
+      type: object
+      required:
+        - id
+        - houseId
+        - catalogDeviceId
+        - serialNumber
+        - status
+        - requestedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        houseId:
+          type: string
+          format: uuid
+        catalogDeviceId:
+          type: string
+          format: uuid
+        installedDeviceId:
+          type: string
+          format: uuid
+          nullable: true
+        serialNumber:
+          type: string
+        status:
+          $ref: '#/components/schemas/OnboardingStatus'
+        failureReason:
+          type: string
+          nullable: true
+        requestedByUserId:
+          type: string
+          format: uuid
+          nullable: true
+        requestedAt:
+          type: string
+          format: date-time
+        completedAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    OnboardingRequestDetails:
+      allOf:
+        - $ref: '#/components/schemas/OnboardingRequest'
+        - type: object
+          required:
+            - steps
+          properties:
+            steps:
+              type: array
+              items:
+                $ref: '#/components/schemas/OnboardingStep'
+
+    OnboardingStep:
+      type: object
+      required:
+        - stepType
+        - status
+      properties:
+        stepType:
+          type: string
+          enum:
+            - access_check
+            - catalog_check
+            - serial_number_check
+            - compatibility_check
+            - partner_registration
+            - installed_device_created
+        status:
+          type: string
+          enum:
+            - pending
+            - completed
+            - failed
+        errorMessage:
+          type: string
+          nullable: true
+
+    InstalledDeviceStatus:
+      type: string
+      enum:
+        - pending
+        - active
+        - inactive
+        - detached
+        - failed
+
+    OnboardingStatus:
+      type: string
+      enum:
+        - pending_verification
+        - active
+        - failed
+        - cancelled
+
+    ErrorResponse:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          example: validation_error
+        message:
+          type: string
+          example: Некорректные параметры запроса.
+        details:
+          type: object
+          additionalProperties: true
+          nullable: true
+
+  responses:
+    BadRequest:
+      description: Некорректный запрос.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: Не передан или некорректен JWT.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Forbidden:
+      description: У пользователя нет доступа к дому или устройству.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: Модель устройства, дом или заявка не найдены.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Conflict:
+      description: Устройство с таким серийным номером уже подключено или подключается.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnprocessableEntity:
+      description: Устройство не поддерживается или не прошло проверку совместимости.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'

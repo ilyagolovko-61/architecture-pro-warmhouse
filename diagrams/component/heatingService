@@ -1,0 +1,47 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Component.puml
+
+title Component Diagram — Heating Control Service
+
+Container_Ext(apiGateway, "API Gateway", "Container", "Единая точка входа для frontend и внешних клиентов")
+Container_Ext(partnerDeviceAdapter, "Partner Device Adapter", "Microservice", "Преобразует команды из топиков в протоколы устройств и публикует события устройств")
+
+ContainerQueue(heatingCommandsTopic, "heating.commands", "Message Topic", "Команды для отопительных устройств")
+ContainerQueue(heatingEventsTopic, "heating.events", "Message Topic", "Фактические события от отопительных устройств")
+ContainerQueue(actionRequestsTopic, "automation.action-requests", "Message Topic", "Запросы сценариев автоматизации на выполнение действий")
+
+ContainerDb(heatingSchema, "schema heating", "PostgreSQL schema", "Отопительные устройства, режимы, команды, текущее состояние, история событий")
+
+Container_Boundary(heatingService, "Heating Control Service") {
+    Component(apiController, "Heating API Controller", "REST Controller", "Принимает HTTP-запросы на управление отоплением и получение состояния")
+
+    Component(applicationService, "Heating Application Service", "Application Component", "Выполняет use cases: включить/выключить отопление, изменить режим, получить состояние")
+
+    Component(repository, "Heating Repository", "Repository", "Читает и пишет данные отопления в schema heating")
+
+    Component(commandPublisherJob, "Heating Command Publisher Job", "Background Job", "Периодически читает принятые команды из schema heating, помечает их опубликованными и отправляет в heating.commands")
+
+    Component(eventsQueueAdapter, "Heating Events Queue Adapter", "Message Consumer", "Слушает heating.events, сохраняет фактические события, обновляет текущее состояние и статусы команд в schema heating")
+
+    Component(automationActionQueueAdapter, "Automation Action Queue Adapter", "Message Consumer", "Слушает automation.action-requests и создаёт команды отопления для адресованных Heating Control Service действий")
+}
+
+Rel(apiGateway, apiController, "Вызывает API отопления", "HTTP/JSON")
+
+Rel(apiController, applicationService, "Передаёт команды и запросы пользователя")
+Rel(applicationService, repository, "Читает/сохраняет состояние, режимы и команды")
+Rel(repository, heatingSchema, "SQL")
+
+Rel(commandPublisherJob, heatingSchema, "Читает принятые команды и обновляет статус публикации", "SQL")
+Rel(commandPublisherJob, heatingCommandsTopic, "Публикует команды", "HeatingOn, HeatingOff, TargetTemperatureChanged")
+
+Rel(heatingCommandsTopic, partnerDeviceAdapter, "Передаёт команды устройствам")
+
+Rel(partnerDeviceAdapter, heatingEventsTopic, "Публикует фактические события устройств", "HeatingOn, HeatingOff")
+Rel(heatingEventsTopic, eventsQueueAdapter, "Передаёт события отопительных устройств")
+Rel(eventsQueueAdapter, heatingSchema, "Сохраняет события, обновляет состояние и статусы команд", "SQL")
+
+Rel(actionRequestsTopic, automationActionQueueAdapter, "Передаёт запросы сценариев на действия отопления")
+Rel(automationActionQueueAdapter, heatingSchema, "Создаёт команды отопления и сохраняет связь с actionRequestId", "SQL")
+
+@enduml

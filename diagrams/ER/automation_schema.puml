@@ -1,0 +1,94 @@
+@startuml
+title ER Diagram - automation schema
+
+hide circle
+skinparam linetype ortho
+
+entity "automation_scenarios" as automation_scenarios {
+    * id : uuid <<PK>>
+    --
+    * house_id : uuid
+    * name : varchar
+    description : text
+    * trigger_type : varchar
+    event_source : varchar
+    event_type : varchar
+    schedule_cron : varchar
+    * is_enabled : boolean
+    * created_by_user_id : uuid
+    last_triggered_at : timestamp
+    * created_at : timestamp
+    * updated_at : timestamp
+}
+
+entity "automation_conditions" as automation_conditions {
+    * id : uuid <<PK>>
+    --
+    * scenario_id : uuid <<FK>>
+    * condition_order : integer
+    * source_service : varchar
+    installed_device_id : uuid
+    * metric : varchar
+    * operator : varchar
+    * expected_value : jsonb
+    * created_at : timestamp
+}
+
+entity "automation_actions" as automation_actions {
+    * id : uuid <<PK>>
+    --
+    * scenario_id : uuid <<FK>>
+    * action_order : integer
+    * target_service : varchar
+    * installed_device_id : uuid
+    * action_type : varchar
+    * payload : jsonb
+    * continue_on_failure : boolean
+    * created_at : timestamp
+}
+
+entity "automation_consumed_events" as automation_consumed_events {
+    * id : uuid <<PK>>
+    --
+    * source_event_id : varchar
+    * source_service : varchar
+    * event_type : varchar
+    * house_id : uuid
+    installed_device_id : uuid
+    * payload : jsonb
+    * occurred_at : timestamp
+    * received_at : timestamp
+}
+
+entity "automation_executions" as automation_executions {
+    * id : uuid <<PK>>
+    --
+    * scenario_id : uuid <<FK>>
+    trigger_event_id : uuid <<FK>>
+    * trigger_type : varchar
+    * status : varchar
+    failure_reason : text
+    * started_at : timestamp
+    completed_at : timestamp
+}
+
+entity "automation_action_executions" as automation_action_executions {
+    * id : uuid <<PK>>
+    --
+    * execution_id : uuid <<FK>>
+    * action_id : uuid <<FK>>
+    command_request_id : uuid
+    * status : varchar
+    failure_reason : text
+    * started_at : timestamp
+    completed_at : timestamp
+}
+
+automation_scenarios ||--o{ automation_conditions : "has"
+automation_scenarios ||--o{ automation_actions : "has"
+automation_scenarios ||--o{ automation_executions : "runs"
+automation_consumed_events ||--o{ automation_executions : "triggers"
+automation_executions ||--o{ automation_action_executions : "contains"
+automation_actions ||--o{ automation_action_executions : "executed as"
+
+@enduml

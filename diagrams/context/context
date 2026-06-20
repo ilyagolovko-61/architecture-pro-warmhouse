@@ -1,0 +1,20 @@
+@startuml
+
+title Контекстная диаграмма "Тёплый дом"
+
+top to bottom direction
+
+!includeurl https://raw.githubusercontent.com/RicardoNiepel/C4-PlantUML/master/C4_Component.puml
+
+Person(client, "Клиент", "Пользователь системы 'Тёплый Дом'")
+Person(admin, "Специалист", "Специалист по подключению системы отопления в доме к текущей версии системы")
+System(WarmHouseApp, "Приложение 'Тёплый дом'", "Приложение, позволяющее управлять отоплением в доме")
+
+System_Ext(HeatingSystem, "Система отопления", "Датчики\реле")
+
+Rel(client, WarmHouseApp, "Управляет системой отопления")
+Rel(admin,WarmHouseApp,"Подключает систему отопления к приложению")
+Rel(admin,HeatingSystem,"Устанавливает систему отопления в доме")
+Rel(WarmHouseApp,HeatingSystem,"Получает и регулирует показания датчиков")
+
+@enduml
