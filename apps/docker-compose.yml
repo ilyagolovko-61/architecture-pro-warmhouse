@@ -40,6 +40,32 @@ services:
     networks:
       - smarthome-network
 
+  heating-api:
+    build:
+      context: ./heating-api
+      dockerfile: Dockerfile
+    container_name: heating-api
+    depends_on:
+      postgres:
+        condition: service_healthy
+      temperature-api:
+        condition: service_healthy
+    environment:
+      - PORT=:8082
+      - DATABASE_URL=postgres://postgres:postgres@postgres:5432/smarthome
+      - SMART_HOME_API_URL=http://app:8080
+      - TEMPERATURE_API_URL=http://temperature-api:8081
+    ports:
+      - "8082:8082"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8082/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    networks:
+      - smarthome-network
+
   app:
     build:
       context: ./smart_home
@@ -50,9 +76,12 @@ services:
         condition: service_healthy
       temperature-api:
         condition: service_healthy
+      heating-api:
+        condition: service_healthy
     environment:
       - DATABASE_URL=postgres://postgres:postgres@postgres:5432/smarthome
       - TEMPERATURE_API_URL=http://temperature-api:8081
+      - HEATING_API_URL=http://heating-api:8082
     ports:
       - "8080:8080"
     restart: unless-stopped

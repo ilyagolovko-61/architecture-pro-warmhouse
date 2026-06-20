@@ -32,6 +32,10 @@ func main() {
 	temperatureService := services.NewTemperatureService(temperatureAPIURL)
 	log.Printf("Temperature service initialized with API URL: %s\n", temperatureAPIURL)
 
+	heatingAPIURL := getEnv("HEATING_API_URL", "http://heating-api:8082")
+	heatingService := services.NewHeatingService(heatingAPIURL)
+	log.Printf("Heating service initialized with API URL: %s\n", heatingAPIURL)
+
 	// Initialize router
 	router := gin.Default()
 
@@ -46,7 +50,7 @@ func main() {
 	apiRoutes := router.Group("/api/v1")
 
 	// Register sensor routes
-	sensorHandler := handlers.NewSensorHandler(database, temperatureService)
+	sensorHandler := handlers.NewSensorHandler(database, temperatureService, heatingService)
 	sensorHandler.RegisterRoutes(apiRoutes)
 
 	// Start server
